@@ -589,65 +589,6 @@ function buildAsyncJsRunnerHtml(code: string, runId: string): string {
   <\/script></body></html>`;
 }
 
-// Persistent Pyodide sandbox iframe HTML (loaded on demand only in Python mode!)
-const PYODIDE_SANDBOX_HTML = `<!DOCTYPE html><html><body><script>
-  let pyodide = null;
-  let loading = false;
-  const send = (type, payload) => parent.postMessage({ source: 'samedhub-py', type, ...payload }, '*');
-
-  async function ensurePyodide() {
-    if (pyodide) return pyodide;
-    if (loading) {
-      while (!pyodide) await new Promise((r) => setTimeout(r, 80));
-      return pyodide;
-    }
-    loading = true;
-    send('status', { text: 'Python 3 motoru (Pyodide) yükleniyor...' });
-    try {
-      await new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';
-        s.onload = resolve;
-        s.onerror = () => reject(new Error('Pyodide CDN yüklenemedi. İnternet bağlantını kontrol et.'));
-        document.head.appendChild(s);
-      });
-      pyodide = await loadPyodide({
-        indexURL: 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/',
-        stdout: (txt) => send('out', { kind: 'log', text: txt }),
-        stderr: (txt) => send('out', { kind: 'error', text: txt })
-      });
-      send('ready', { text: 'Python 3.12 hazır!' });
-      return pyodide;
-    } catch (err) {
-      loading = false;
-      send('out', { kind: 'error', text: err && err.message ? err.message : String(err) });
-      throw err;
-    }
-  }
-
-  window.addEventListener('message', async (ev) => {
-    const msg = ev.data;
-    if (!msg || msg.source !== 'samedhub-py-cmd') return;
-    try {
-      const py = await ensurePyodide();
-      const start = performance.now();
-      const res = await py.runPythonAsync(msg.code);
-      if (res !== undefined && res !== null) {
-        const str = typeof res.toString === 'function' ? res.toString() : String(res);
-        if (str && msg.isRepl) send('out', { kind: 'repl', text: '← ' + str });
-        else if (str && !msg.isRepl) send('out', { kind: 'log', text: '↳ ' + str });
-      }
-      if (!msg.isRepl) {
-        send('out', { kind: 'info', text: 'Python tamamlandı (' + (performance.now() - start).toFixed(1) + ' ms)' });
-      }
-    } catch (err) {
-      send('out', { kind: 'error', text: err && err.message ? err.message : String(err) });
-    }
-  });
-
-  send('mounted', {});
-<\/script></body></html>`;
-
 export function CodePlayground({
   incoming,
   onConsumeIncoming,
@@ -708,6 +649,7 @@ export function CodePlayground({
   const [webPreviewSrc, setWebPreviewSrc] = useState('');
   const [jsRunnerSrc, setJsRunnerSrc] = useState('');
   const [pyBooted, setPyBooted] = useState(false);
+  const [pyReady, setPyReady] = useState(false);
   const [pyStatus, setPyStatus] = useState<string>('');
   const [logs, setLogs] = useState<ConsoleEntry[]>([]);
   const [logFilter, setLogFilter] = useState<'all' | 'log' | 'warn' | 'error'>('all');
@@ -742,7 +684,8 @@ export function CodePlayground({
   const webIframeRef = useRef<HTMLIFrameElement | null>(null);
   const jsIframeRef = useRef<HTMLIFrameElement | null>(null);
   const pyIframeRef = useRef<HTMLIFrameElement | null>(null);
-  const pendingPyCodeRef = useRef<string | null>(null);
+  const pendingPyQueueRef = useRef<{ code: string; isRepl: boolean }[]>([]);
+  const pyMountedRef = useRef(false);
 
   // Auto-save draft
   useEffect(() => {
@@ -774,6 +717,23 @@ export function CodePlayground({
       // ignore
     }
   }, [savedProjects]);
+
+  // Prewarm Python engine immediately when user opens the Python 3 tab
+  useEffect(() => {
+    if (mode === 'py' && !pyBooted) {
+      setPyBooted(true);
+      setPyStatus('Python 3.12 hazırlanıyor...');
+    }
+  }, [mode, pyBooted]);
+
+  // Safety timeout if Python CDN fails to respond
+  useEffect(() => {
+    if (!pyBooted || pyReady) return;
+    const t = window.setTimeout(() => {
+      setPyStatus('Python yüklenemedi (bağlantıyı kontrol et)');
+    }, 30000);
+    return () => window.clearTimeout(t);
+  }, [pyBooted, pyReady]);
 
   const appendLog = useCallback(
     (kind: ConsoleEntry['kind'], text: string) => {
@@ -810,19 +770,19 @@ export function CodePlayground({
     (codeToRun: string, isRepl = false) => {
       if (!isRepl) setLogs([]);
       if (!pyBooted) {
-        pendingPyCodeRef.current = codeToRun;
+        pendingPyQueueRef.current.push({ code: codeToRun, isRepl });
         setPyBooted(true);
-        setPyStatus('Python 3 motoru başlatılıyor...');
+        setPyStatus('Python 3.12 hazırlanıyor...');
         return;
       }
       const win = pyIframeRef.current?.contentWindow;
-      if (win) {
+      if (win && pyMountedRef.current) {
         win.postMessage(
           { source: 'samedhub-py-cmd', code: codeToRun, isRepl },
           '*'
         );
       } else {
-        pendingPyCodeRef.current = codeToRun;
+        pendingPyQueueRef.current.push({ code: codeToRun, isRepl });
       }
     },
     [pyBooted]
@@ -882,7 +842,7 @@ export function CodePlayground({
     onConsumeIncoming?.();
   }, [incoming, onConsumeIncoming, cdnLibs, executeWeb, executeJs, executePy]);
 
-  // Listen to sandbox console, performance HUD, and Pyodide messages
+  // Listen to sandbox console, performance HUD, and Brython messages
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       const data = e.data;
@@ -899,18 +859,25 @@ export function CodePlayground({
       ) {
         setPerfStats({ fps: Number(data.fps) || 0, nodes: Number(data.nodes) || 0 });
       } else if (data.source === 'samedhub-py') {
-        if (data.type === 'mounted' && pendingPyCodeRef.current) {
-          const code = pendingPyCodeRef.current;
-          pendingPyCodeRef.current = null;
-          pyIframeRef.current?.contentWindow?.postMessage(
-            { source: 'samedhub-py-cmd', code, isRepl: false },
-            '*'
-          );
+        if (data.type === 'mounted') {
+          pyMountedRef.current = true;
+          while (pendingPyQueueRef.current.length > 0) {
+            const item = pendingPyQueueRef.current.shift();
+            if (item) {
+              pyIframeRef.current?.contentWindow?.postMessage(
+                { source: 'samedhub-py-cmd', code: item.code, isRepl: item.isRepl },
+                '*'
+              );
+            }
+          }
         } else if (data.type === 'status') {
           setPyStatus(String(data.text || ''));
         } else if (data.type === 'ready') {
+          setPyReady(true);
           setPyStatus('Python 3.12 hazır');
-          appendLog('info', String(data.text || 'Python 3.12 hazır'));
+        } else if (data.type === 'error') {
+          setPyStatus('Python başlatma hatası');
+          appendLog('error', String(data.text || 'Python motoru başlatılamadı.'));
         } else if (data.type === 'out') {
           appendLog(data.kind || 'log', String(data.text ?? ''));
         }
@@ -1943,7 +1910,9 @@ export function CodePlayground({
                 {filteredLogs.length === 0 ? (
                   <p className="text-[var(--muted)] m-0">
                     {mode === 'py'
-                      ? 'Python 3 kodunu çalıştırmak için Çalıştır butonuna dokun (ilk seferde tarayıcı içi CPython motoru yüklenir).'
+                      ? pyReady
+                        ? 'Python 3.12 hazır! Çalıştır butonuna dokun veya alttaki >>> REPL satırını kullan.'
+                        : `${pyStatus || 'Python 3.12 hazırlanıyor...'} (ilk açılış ~1 sn sürer)`
                       : mode === 'web'
                         ? 'Web uygulamasındaki console.log ve hatalar burada görünür; alttaki REPL’den canlı ifade çalıştırabilirsin.'
                         : 'Kodu çalıştırmak için Çalıştır butonuna dokun (Ctrl/Cmd + Enter).'}
@@ -2026,17 +1995,21 @@ export function CodePlayground({
                   title="Async JS/TS Sandbox Runner"
                   sandbox="allow-scripts"
                   srcDoc={jsRunnerSrc}
-                  className="hidden"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  className="fixed -left-[9999px] top-0 h-px w-px opacity-0 pointer-events-none"
                 />
               )}
 
               {pyBooted && (
                 <iframe
                   ref={pyIframeRef}
-                  title="Python 3 Pyodide Sandbox"
+                  title="Python 3.12 Sandbox"
                   sandbox="allow-scripts"
-                  srcDoc={PYODIDE_SANDBOX_HTML}
-                  className="hidden"
+                  src="/py-sandbox.html"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  className="fixed -left-[9999px] top-0 h-px w-px opacity-0 pointer-events-none"
                 />
               )}
             </div>

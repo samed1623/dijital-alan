@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <title>SamedHub Python 3.12 Sandbox</title>
+  <link
+    rel="preload"
+    as="script"
+    href="https://cdn.jsdelivr.net/npm/brython@3.12.4/brython.min.js"
+  />
+  <link
+    rel="preload"
+    as="script"
+    href="https://cdn.jsdelivr.net/npm/brython@3.12.4/brython_stdlib.js"
+  />
+  <script>
+    // Guard opaque-origin storage access inside sandbox="allow-scripts" so Brython never throws SecurityError
+    ['indexedDB', 'localStorage', 'sessionStorage'].forEach(function (prop) {
+      try {
+        void window[prop];
+      } catch (_e) {
+        try {
+          Object.defineProperty(window, prop, {
+            value: undefined,
+            configurable: true
+          });
+        } catch (_e2) {
+          // ignore
+        }
+      }
+    });
+  </script>
+</head>
+<body>
+  <script>
+    const send = (type, payload) =>
+      parent.postMessage({ source: 'samedhub-py', type, ...payload }, '*');
+    let pyReady = false;
+    const queue = [];
+
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = src;
+        s.onload = resolve;
+        s.onerror = () => reject(new Error('Yüklenemedi: ' + src));
+        document.head.appendChild(s);
+      });
+    }
+
+    async function loadWithFallback(primary, fallback) {
+      try {
+        await loadScript(primary);
+      } catch (_err) {
+        await loadScript(fallback);
+      }
+    }
+
+    function runCommand(msg) {
+      const start = performance.now();
+      window.__pyResult = (out, err, isRepl) => {
+        if (out) {
+          const cleanOut = out.replace(/\n$/, '');
+          if (cleanOut) {
+            send('out', {
+              kind: isRepl ? 'repl' : 'log',
+              text: isRepl ? '← ' + cleanOut : cleanOut
+            });
+          }
+        }
+        if (err) {
+          send('out', { kind: 'error', text: err.replace(/\n$/, '') });
+        }
+        if (!isRepl) {
+          send('out', {
+            kind: 'info',
+            text:
+              'Python 3.12 tamamlandı (' +
+              (performance.now() - start).toFixed(1) +
+              ' ms)'
+          });
+        }
+      };
+      try {
+        window.__pyExec(msg.code, Boolean(msg.isRepl));
+      } catch (e) {
+        send('out', {
+          kind: 'error',
+          text: e && e.message ? e.message : String(e)
+        });
+      }
+    }
+
+    window.addEventListener('message', (ev) => {
+      const msg = ev.data;
+      if (!msg || msg.source !== 'samedhub-py-cmd') return;
+      if (!pyReady) {
+        queue.push(msg);
+        return;
+      }
+      runCommand(msg);
+    });
+
+    (async () => {
+      try {
+        send('status', { text: 'Python 3.12 çekirdeği yükleniyor...' });
+        await loadWithFallback(
+          'https://cdn.jsdelivr.net/npm/brython@3.12.4/brython.min.js',
+          'https://unpkg.com/brython@3.12.4/brython.min.js'
+        );
+        send('status', { text: 'Standart kütüphane hazırlanıyor...' });
+        await loadWithFallback(
+          'https://cdn.jsdelivr.net/npm/brython@3.12.4/brython_stdlib.js',
+          'https://unpkg.com/brython@3.12.4/brython_stdlib.js'
+        );
+
+        window.brython({ debug: 1, indexedDB: false });
+
+        const bootstrapPy = [
+          'import sys, io, traceback',
+          'from browser import window',
+          '_ns = {}',
+          'def _run(code, is_repl):',
+          '    out = io.StringIO()',
+          '    err = io.StringIO()',
+          '    old_o, old_e = sys.stdout, sys.stderr',
+          '    sys.stdout, sys.stderr = out, err',
+          '    try:',
+          '        if is_repl:',
+          '            try:',
+          '                val = eval(code, _ns)',
+          '                if val is not None:',
+          '                    print(repr(val))',
+          '            except SyntaxError:',
+          '                exec(code, _ns)',
+          '        else:',
+          '            _ns.clear()',
+          '            exec(code, _ns)',
+          '    except Exception:',
+          '        traceback.print_exc(file=err)',
+          '    finally:',
+          '        sys.stdout, sys.stderr = old_o, old_e',
+          '    window.__pyResult(out.getvalue(), err.getvalue(), is_repl)',
+          'window.__pyExec = _run'
+        ].join('\n');
+
+        window.__BRYTHON__.runPythonSource(bootstrapPy, '__samedhub_boot__');
+        pyReady = true;
+        send('ready', { text: 'Python 3.12 hazır' });
+        while (queue.length > 0) {
+          runCommand(queue.shift());
+        }
+      } catch (err) {
+        send('error', {
+          text:
+            err && err.message
+              ? err.message
+              : 'Python motoru başlatılamadı.'
+        });
+      }
+    })();
+
+    send('mounted', {});
+  </script>
+</body>
+</html>
