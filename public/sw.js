@@ -1,5 +1,5 @@
-const CACHE_NAME = 'samedhub-shell-v7';
-const SHELL_URLS = ['/', '/manifest.webmanifest', '/icon.svg', '/py-sandbox.html'];
+const CACHE_NAME = 'samedhub-shell-v8';
+const SHELL_URLS = ['/', '/manifest.webmanifest', '/icon.svg', '/py-worker.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

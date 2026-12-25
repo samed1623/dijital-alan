@@ -22,6 +22,7 @@ import {
   RotateCcw,
   Save,
   Smartphone,
+  Square,
   Terminal,
   Trash2,
   X,
@@ -648,8 +649,8 @@ export function CodePlayground({
 
   const [webPreviewSrc, setWebPreviewSrc] = useState('');
   const [jsRunnerSrc, setJsRunnerSrc] = useState('');
-  const [pyBooted, setPyBooted] = useState(false);
   const [pyReady, setPyReady] = useState(false);
+  const [pyRunning, setPyRunning] = useState(false);
   const [pyStatus, setPyStatus] = useState<string>('');
   const [logs, setLogs] = useState<ConsoleEntry[]>([]);
   const [logFilter, setLogFilter] = useState<'all' | 'log' | 'warn' | 'error'>('all');
@@ -683,9 +684,8 @@ export function CodePlayground({
   const activeRunIdRef = useRef<string>('');
   const webIframeRef = useRef<HTMLIFrameElement | null>(null);
   const jsIframeRef = useRef<HTMLIFrameElement | null>(null);
-  const pyIframeRef = useRef<HTMLIFrameElement | null>(null);
-  const pendingPyQueueRef = useRef<{ code: string; isRepl: boolean }[]>([]);
-  const pyMountedRef = useRef(false);
+  const pyWorkerRef = useRef<Worker | null>(null);
+  const pyRunningRef = useRef(false);
 
   // Auto-save draft
   useEffect(() => {
@@ -718,23 +718,6 @@ export function CodePlayground({
     }
   }, [savedProjects]);
 
-  // Prewarm Python engine immediately when user opens the Python 3 tab
-  useEffect(() => {
-    if (mode === 'py' && !pyBooted) {
-      setPyBooted(true);
-      setPyStatus('Python 3.12 hazırlanıyor...');
-    }
-  }, [mode, pyBooted]);
-
-  // Safety timeout if Python CDN fails to respond
-  useEffect(() => {
-    if (!pyBooted || pyReady) return;
-    const t = window.setTimeout(() => {
-      setPyStatus('Python yüklenemedi (bağlantıyı kontrol et)');
-    }, 30000);
-    return () => window.clearTimeout(t);
-  }, [pyBooted, pyReady]);
-
   const appendLog = useCallback(
     (kind: ConsoleEntry['kind'], text: string) => {
       const time = new Date().toLocaleTimeString('tr-TR', {
@@ -746,6 +729,72 @@ export function CodePlayground({
     },
     []
   );
+
+  const spawnPyWorker = useCallback(() => {
+    if (pyWorkerRef.current) {
+      pyWorkerRef.current.terminate();
+      pyWorkerRef.current = null;
+    }
+    setPyReady(false);
+    setPyRunning(false);
+    pyRunningRef.current = false;
+    setPyStatus('Python 3.12 hazırlanıyor...');
+
+    const worker = new Worker('/py-worker.js?v=1');
+    worker.onmessage = (ev: MessageEvent) => {
+      const data = ev.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'status') {
+        setPyStatus(String(data.text || ''));
+      } else if (data.type === 'ready') {
+        setPyReady(true);
+        setPyStatus('Python 3.12 hazır');
+      } else if (data.type === 'running') {
+        const active = Boolean(data.running);
+        pyRunningRef.current = active;
+        setPyRunning(active);
+      } else if (data.type === 'clear') {
+        setLogs([]);
+      } else if (data.type === 'error') {
+        setPyStatus('Python başlatma hatası');
+        pyRunningRef.current = false;
+        setPyRunning(false);
+        appendLog('error', String(data.text || 'Python motoru başlatılamadı.'));
+      } else if (data.type === 'out') {
+        appendLog(data.kind || 'log', String(data.text ?? ''));
+      }
+    };
+    worker.onerror = (err) => {
+      setPyStatus('Python Worker hatası');
+      pyRunningRef.current = false;
+      setPyRunning(false);
+      appendLog('error', err.message || 'Python arka plan motorunda hata oluştu.');
+    };
+    pyWorkerRef.current = worker;
+    return worker;
+  }, [appendLog]);
+
+  // Terminate worker cleanly on unmount
+  useEffect(() => {
+    return () => {
+      pyWorkerRef.current?.terminate();
+      pyWorkerRef.current = null;
+    };
+  }, []);
+
+  // Prewarm Python Web Worker when user opens Python 3 tab
+  useEffect(() => {
+    if (mode === 'py' && !pyWorkerRef.current) {
+      spawnPyWorker();
+    }
+  }, [mode, spawnPyWorker]);
+
+  const handleStopPython = useCallback(() => {
+    playTap(340);
+    spawnPyWorker();
+    appendLog('info', 'Program durduruldu.');
+    onNotify('Python programı durduruldu');
+  }, [spawnPyWorker, appendLog, onNotify]);
 
   const executeWeb = useCallback(
     (files: WebFiles, libs: string[]) => {
@@ -769,23 +818,18 @@ export function CodePlayground({
   const executePy = useCallback(
     (codeToRun: string, isRepl = false) => {
       if (!isRepl) setLogs([]);
-      if (!pyBooted) {
-        pendingPyQueueRef.current.push({ code: codeToRun, isRepl });
-        setPyBooted(true);
-        setPyStatus('Python 3.12 hazırlanıyor...');
-        return;
+      let worker = pyWorkerRef.current;
+      // If an infinite loop is currently running, restart the worker cleanly before new run
+      if (!worker || (!isRepl && pyRunningRef.current)) {
+        worker = spawnPyWorker();
       }
-      const win = pyIframeRef.current?.contentWindow;
-      if (win && pyMountedRef.current) {
-        win.postMessage(
-          { source: 'samedhub-py-cmd', code: codeToRun, isRepl },
-          '*'
-        );
-      } else {
-        pendingPyQueueRef.current.push({ code: codeToRun, isRepl });
-      }
+      worker.postMessage({
+        source: 'samedhub-py-cmd',
+        code: codeToRun,
+        isRepl
+      });
     },
-    [pyBooted]
+    [spawnPyWorker]
   );
 
   // Auto-run Web Studio with debounce
@@ -842,7 +886,7 @@ export function CodePlayground({
     onConsumeIncoming?.();
   }, [incoming, onConsumeIncoming, cdnLibs, executeWeb, executeJs, executePy]);
 
-  // Listen to sandbox console, performance HUD, and Brython messages
+  // Listen to Web Studio & JS/TS sandbox iframe messages
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       const data = e.data;
@@ -858,31 +902,6 @@ export function CodePlayground({
         data.runId === activeRunIdRef.current
       ) {
         setPerfStats({ fps: Number(data.fps) || 0, nodes: Number(data.nodes) || 0 });
-      } else if (data.source === 'samedhub-py') {
-        if (data.type === 'mounted') {
-          pyMountedRef.current = true;
-          while (pendingPyQueueRef.current.length > 0) {
-            const item = pendingPyQueueRef.current.shift();
-            if (item) {
-              pyIframeRef.current?.contentWindow?.postMessage(
-                { source: 'samedhub-py-cmd', code: item.code, isRepl: item.isRepl },
-                '*'
-              );
-            }
-          }
-        } else if (data.type === 'status') {
-          setPyStatus(String(data.text || ''));
-        } else if (data.type === 'ready') {
-          setPyReady(true);
-          setPyStatus('Python 3.12 hazır');
-        } else if (data.type === 'error') {
-          setPyStatus('Python başlatma hatası');
-          appendLog('error', String(data.text || 'Python motoru başlatılamadı.'));
-        } else if (data.type === 'clear') {
-          setLogs([]);
-        } else if (data.type === 'out') {
-          appendLog(data.kind || 'log', String(data.text ?? ''));
-        }
       }
     };
     window.addEventListener('message', onMessage);
@@ -1371,6 +1390,18 @@ export function CodePlayground({
               <Copy className="h-3.5 w-3.5" />
             )}
           </button>
+
+          {mode === 'py' && pyRunning && (
+            <button
+              type="button"
+              onClick={handleStopPython}
+              className="btn-spring inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--danger)] px-3 py-1.5 text-xs font-semibold text-white"
+              title="Çalışan Python kodunu durdur"
+            >
+              <Square className="h-3 w-3" fill="currentColor" />
+              <span>Durdur</span>
+            </button>
+          )}
 
           {mode !== 'md' && (
             <button
@@ -1906,47 +1937,66 @@ export function CodePlayground({
 
               <div
                 className={`code-scroll overflow-y-auto p-3 mono text-xs space-y-1.5 ${
-                  mode === 'web' ? 'min-h-[76px] max-h-40' : 'min-h-[140px] max-h-64'
+                  mode === 'web'
+                    ? 'min-h-[76px] max-h-40'
+                    : mode === 'py'
+                      ? 'min-h-[170px] max-h-80'
+                      : 'min-h-[140px] max-h-64'
                 }`}
               >
                 {filteredLogs.length === 0 ? (
                   <p className="text-[var(--muted)] m-0">
                     {mode === 'py'
-                      ? pyReady
-                        ? 'Python 3.12 hazır! Çalıştır butonuna dokun veya alttaki >>> REPL satırını kullan.'
-                        : `${pyStatus || 'Python 3.12 hazırlanıyor...'} (ilk açılış ~1 sn sürer)`
+                      ? pyRunning
+                        ? 'Python 3.12 çalışıyor...'
+                        : pyReady
+                          ? 'Python 3.12 hazır! Çalıştır butonuna dokun veya alttaki >>> REPL satırını kullan.'
+                          : `${pyStatus || 'Python 3.12 hazırlanıyor...'} (ilk açılış ~1 sn sürer)`
                       : mode === 'web'
                         ? 'Web uygulamasındaki console.log ve hatalar burada görünür; alttaki REPL’den canlı ifade çalıştırabilirsin.'
                         : 'Kodu çalıştırmak için Çalıştır butonuna dokun (Ctrl/Cmd + Enter).'}
                   </p>
                 ) : (
-                  filteredLogs.map((entry, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-start gap-2 border-b border-[var(--border)]/40 pb-1 last:border-b-0 last:pb-0"
-                    >
-                      <span className="text-[10px] text-[var(--muted)]/60 shrink-0 pt-0.5">
-                        {entry.time}
-                      </span>
-                      <pre
-                        className="m-0 flex-1 whitespace-pre-wrap break-words font-inherit"
-                        style={{
-                          color:
-                            entry.kind === 'error'
-                              ? 'var(--danger)'
-                              : entry.kind === 'warn'
-                                ? 'var(--star)'
-                                : entry.kind === 'info'
-                                  ? 'var(--accent)'
-                                  : entry.kind === 'table' || entry.kind === 'repl'
-                                    ? 'var(--link)'
-                                    : 'var(--fg)'
-                        }}
+                  filteredLogs.map((entry, idx) => {
+                    const isPyAscii = mode === 'py' && entry.kind === 'log';
+                    return (
+                      <div
+                        key={idx}
+                        className={
+                          isPyAscii
+                            ? 'leading-5'
+                            : 'flex items-start gap-2 border-b border-[var(--border)]/40 pb-1 last:border-b-0 last:pb-0'
+                        }
                       >
-                        {entry.text}
-                      </pre>
-                    </div>
-                  ))
+                        {!isPyAscii && (
+                          <span className="text-[10px] text-[var(--muted)]/60 shrink-0 pt-0.5">
+                            {entry.time}
+                          </span>
+                        )}
+                        <pre
+                          className={`m-0 flex-1 font-inherit ${
+                            isPyAscii
+                              ? 'whitespace-pre overflow-x-auto leading-5'
+                              : 'whitespace-pre-wrap break-words'
+                          }`}
+                          style={{
+                            color:
+                              entry.kind === 'error'
+                                ? 'var(--danger)'
+                                : entry.kind === 'warn'
+                                  ? 'var(--star)'
+                                  : entry.kind === 'info'
+                                    ? 'var(--accent)'
+                                    : entry.kind === 'table' || entry.kind === 'repl'
+                                      ? 'var(--link)'
+                                      : 'var(--fg)'
+                          }}
+                        >
+                          {entry.text}
+                        </pre>
+                      </div>
+                    );
+                  })
                 )}
               </div>
 
@@ -1997,18 +2047,6 @@ export function CodePlayground({
                   title="Async JS/TS Sandbox Runner"
                   sandbox="allow-scripts"
                   srcDoc={jsRunnerSrc}
-                  aria-hidden="true"
-                  tabIndex={-1}
-                  className="fixed -left-[9999px] top-0 h-px w-px opacity-0 pointer-events-none"
-                />
-              )}
-
-              {pyBooted && (
-                <iframe
-                  ref={pyIframeRef}
-                  title="Python 3.12 Sandbox"
-                  sandbox="allow-scripts allow-modals"
-                  src="/py-sandbox.html?v=2"
                   aria-hidden="true"
                   tabIndex={-1}
                   className="fixed -left-[9999px] top-0 h-px w-px opacity-0 pointer-events-none"
