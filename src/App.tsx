@@ -98,6 +98,7 @@ import {
   setSoundEnabled
 } from './utils/sound';
 import { downloadRepoAsZip } from './utils/zip';
+import { decodeLabShare } from './utils/labShare';
 import { HeroWave } from './components/HeroWave';
 import { ContributionGraph } from './components/ContributionGraph';
 import { CodeViewer } from './components/CodeViewer';
@@ -106,7 +107,10 @@ import { SnippetLibrary } from './components/SnippetLibrary';
 import { DevToolsView, type ToolTab } from './components/DevToolsView';
 import { CommandPalette } from './components/CommandPalette';
 import { LanguageBar } from './components/LanguageBar';
-import type { PlaygroundPayload } from './components/CodePlayground';
+import type {
+  CommitFromLabPayload,
+  PlaygroundPayload
+} from './components/CodePlayground';
 import {
   GitHubImportModal,
   type ImportedGitHubRepoPayload
@@ -274,6 +278,31 @@ export default function App() {
     };
     window.addEventListener('beforeinstallprompt', onPrompt);
     return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+  }, []);
+
+  // Load shared live Kod Lab project from ?lab=... URL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const labToken = params.get('lab');
+    if (!labToken) return;
+    decodeLabShare(labToken).then((shared) => {
+      if (!shared) return;
+      setPlaygroundPayload({
+        mode: shared.m,
+        code: '',
+        sharedState: shared
+      });
+      setRequestedToolTab('playground');
+      setSection('tools');
+      setSelectedRepoId(null);
+      notify('Paylaşılan Kod Lab projesi açıldı!');
+      try {
+        const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+        window.history.replaceState({}, '', cleanUrl);
+      } catch {
+        // ignore history restrictions
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -1921,6 +1950,77 @@ export default function App() {
     notify('Tarayıcı menüsünden "Ana Ekrana Ekle" diyerek uygulama gibi kurabilirsin');
   };
 
+  // Commit code directly from Kod Lab into an owned repo
+  const handleCommitFromLab = async (payload: CommitFromLabPayload) => {
+    const activeUser = await ensureSignedIn();
+    if (!activeUser) return;
+    const targetRepo = allRepos.find(
+      (r) => r.id === payload.repoId && r.ownerId === activeUser.uid
+    );
+    if (!targetRepo) {
+      notify('Sadece kendi repona commit edebilirsin');
+      return;
+    }
+
+    const now = new Date().toISOString();
+    try {
+      const existingSnap = await getDocs(
+        query(
+          collection(db, 'files'),
+          where('repoId', '==', targetRepo.id),
+          where('ownerId', '==', activeUser.uid)
+        )
+      );
+      const existingDoc = existingSnap.docs.find(
+        (d) => (d.data() as { path?: string }).path === payload.path
+      );
+      const prevContent = existingDoc
+        ? String((existingDoc.data() as { content?: string }).content || '')
+        : '';
+      const diff = computeLineDiff(prevContent, payload.content);
+
+      if (existingDoc) {
+        await updateDoc(doc(db, 'files', existingDoc.id), {
+          content: payload.content,
+          commitMessage: payload.commitMessage,
+          updatedAt: now
+        });
+      } else {
+        await addDoc(collection(db, 'files'), {
+          repoId: targetRepo.id,
+          ownerId: activeUser.uid,
+          repoIsPublic: targetRepo.isPublic,
+          path: payload.path,
+          content: payload.content,
+          language: payload.language,
+          commitMessage: payload.commitMessage,
+          updatedAt: now
+        });
+      }
+
+      await addDoc(collection(db, 'commits'), {
+        repoId: targetRepo.id,
+        ownerId: activeUser.uid,
+        authorName: getDisplayHandle(activeUser),
+        repoIsPublic: targetRepo.isPublic,
+        sha: generateShortSha(),
+        message: payload.commitMessage,
+        filePath: payload.path,
+        additions: diff.additions,
+        deletions: diff.deletions,
+        diffPatch: diff.patch,
+        createdAt: now
+      });
+
+      await updateDoc(doc(db, 'repos', targetRepo.id), { updatedAt: now });
+      playCommitSuccess();
+      notify(`${targetRepo.name}/${payload.path} commit edildi!`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'files');
+      setErrorBanner('Kod Lab’dan commit yapılamadı.');
+    }
+  };
+
   const handleSaveReadme = async (nextReadme: string) => {
     if (!selectedRepo || !user || user.uid !== selectedRepo.ownerId) return;
     const now = new Date().toISOString();
@@ -2263,6 +2363,7 @@ export default function App() {
         {section === 'tools' && (
           <DevToolsView
             resources={allResources}
+            ownedRepos={allRepos.filter((r) => user && r.ownerId === user.uid)}
             currentUid={user?.uid || null}
             seeding={seeding}
             onOpenNewResource={async () => {
@@ -2276,14 +2377,20 @@ export default function App() {
             onConsumeRequestedTab={() => setRequestedToolTab(null)}
             playgroundPayload={playgroundPayload}
             onConsumePlaygroundPayload={() => setPlaygroundPayload(null)}
+            onCommitToRepo={handleCommitFromLab}
             onCodeShot={setCodeShotPayload}
             onSaveAsSnippet={async (data) => {
               await handleCreateSnippet({
                 title: data.title.slice(0, 90),
-                description: 'Kod Lab Pro üzerinden kaydedildi.',
+                description: 'Kod Lab Ultra üzerinden kaydedildi.',
                 code: data.code.slice(0, 14800),
                 language: data.language,
-                category: data.language === 'HTML/CSS' ? 'css' : 'hook',
+                category:
+                  data.language === 'HTML/CSS'
+                    ? 'css'
+                    : data.language === 'Python'
+                      ? 'algoritma'
+                      : 'hook',
                 isPublic: true
               });
             }}

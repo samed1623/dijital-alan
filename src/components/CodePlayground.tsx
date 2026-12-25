@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   BookmarkPlus,
   Camera,
   Check,
+  ChevronRight,
   Columns2,
   Copy,
   Download,
@@ -10,31 +12,50 @@ import {
   FileCode2,
   FileText,
   FolderOpen,
+  GitCommitHorizontal,
+  Link2,
   Maximize2,
   Minimize2,
   Monitor,
+  Package,
   Play,
   RotateCcw,
   Save,
   Smartphone,
   Terminal,
   Trash2,
+  X,
   Zap
 } from 'lucide-react';
+import type { Repo } from '../types';
 import { playCommitSuccess, playTap } from '../utils/sound';
+import { stripTypeScriptTypes } from '../utils/tsStrip';
+import { encodeLabShare, type SharedLabState } from '../utils/labShare';
 import { MarkdownView } from './MarkdownView';
-import { RichCodeEditor } from './RichCodeEditor';
+import { RichCodeEditor, type EditorLanguage } from './RichCodeEditor';
 import type { CodeShotPayload } from './CodeShotModal';
 
 export interface PlaygroundPayload {
-  mode: 'web' | 'js' | 'md';
+  mode: 'web' | 'js' | 'py' | 'md';
   code: string;
   title?: string;
+  tsMode?: boolean;
+  sharedState?: SharedLabState;
+}
+
+export interface CommitFromLabPayload {
+  repoId: string;
+  path: string;
+  content: string;
+  language: string;
+  commitMessage: string;
 }
 
 interface CodePlaygroundProps {
   incoming?: PlaygroundPayload | null;
   onConsumeIncoming?: () => void;
+  ownedRepos?: Repo[];
+  onCommitToRepo?: (payload: CommitFromLabPayload) => Promise<void>;
   onCodeShot?: (payload: CodeShotPayload) => void;
   onSaveAsSnippet?: (data: {
     title: string;
@@ -45,7 +66,7 @@ interface CodePlaygroundProps {
 }
 
 interface ConsoleEntry {
-  kind: 'log' | 'warn' | 'error' | 'info' | 'table';
+  kind: 'log' | 'warn' | 'error' | 'info' | 'table' | 'repl';
   text: string;
   time: string;
 }
@@ -59,26 +80,64 @@ interface WebFiles {
 interface SavedLabProject {
   id: string;
   name: string;
-  mode: 'web' | 'js' | 'md';
+  mode: 'web' | 'js' | 'py' | 'md';
   web: WebFiles;
   js: string;
+  py: string;
   md: string;
+  tsMode: boolean;
+  cdnLibs: string[];
   updatedAt: string;
 }
 
-const DRAFT_KEY = 'samedhub-kodlab-draft-v2';
-const SAVED_KEY = 'samedhub-kodlab-saved-v1';
+interface CdnLibDef {
+  id: string;
+  name: string;
+  scriptUrl: string;
+}
 
-const WEB_TEMPLATES: { name: string; files: WebFiles }[] = [
+const CDN_LIBS: CdnLibDef[] = [
+  {
+    id: 'tailwind',
+    name: 'Tailwind CSS',
+    scriptUrl: 'https://cdn.tailwindcss.com'
+  },
+  {
+    id: 'chartjs',
+    name: 'Chart.js',
+    scriptUrl: 'https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js'
+  },
+  {
+    id: 'confetti',
+    name: 'Confetti',
+    scriptUrl: 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js'
+  },
+  {
+    id: 'threejs',
+    name: 'Three.js',
+    scriptUrl: 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.min.js'
+  },
+  {
+    id: 'gsap',
+    name: 'GSAP',
+    scriptUrl: 'https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js'
+  }
+];
+
+const DRAFT_KEY = 'samedhub-kodlab-draft-v3';
+const SAVED_KEY = 'samedhub-kodlab-saved-v2';
+
+const WEB_TEMPLATES: { name: string; libs?: string[]; files: WebFiles }[] = [
   {
     name: '3D İnteraktif Kart',
+    libs: ['confetti'],
     files: {
       html: `<div class="stage">
   <div class="card" id="card">
-    <span class="pill">SamedHub Pro Lab</span>
+    <span class="pill">SamedHub Ultra</span>
     <h2>Canlı 3D Kart</h2>
-    <p id="status">Tıklama: 0 · Dokun ve eğ!</p>
-    <button id="btn">Sayaç +1</button>
+    <p id="status">Tıklama: 0 · Dokun ve patlat!</p>
+    <button id="btn">Kutla +1</button>
   </div>
 </div>`,
       css: `body {
@@ -128,17 +187,55 @@ const btn = document.getElementById('btn');
 
 btn.addEventListener('click', () => {
   count++;
-  status.textContent = 'Tıklama: ' + count + ' · Harika gidiyor!';
+  status.textContent = 'Tıklama: ' + count + ' · Süper!';
   card.style.transform = 'scale(1.04) rotate(' + (count % 2 === 0 ? -2 : 2) + 'deg)';
   setTimeout(() => (card.style.transform = 'none'), 220);
+  if (typeof confetti === 'function') {
+    confetti({ particleCount: 40, spread: 60, origin: { y: 0.7 } });
+  }
   console.log('Sayaç güncellendi:', count);
 });
 
-console.info('Web Stüdyo hazır!');`
+console.info('Web Stüdyo hazır! Alttaki REPL satırına count yazıp deneyebilirsin.');`
     }
   },
   {
-    name: 'Neon Parçacık Canvas',
+    name: 'Chart.js Grafik',
+    libs: ['chartjs'],
+    files: {
+      html: `<div class="wrap">
+  <h3>Haftalık Kodlama İstatistiği</h3>
+  <canvas id="grafik"></canvas>
+</div>`,
+      css: `body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0d1117; color: #f0f6fc; font-family: system-ui, sans-serif; padding: 14px; box-sizing: border-box; }
+.wrap { width: 100%; max-width: 380px; background: #161b22; border: 1px solid #30363d; border-radius: 20px; padding: 16px; }
+h3 { margin: 0 0 12px; font-size: 14px; color: #79c0ff; }`,
+      js: `const ctx = document.getElementById('grafik');
+new Chart(ctx, {
+  type: 'bar',
+  data: {
+    labels: ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'],
+    datasets: [{
+      label: 'Commit',
+      data: [5, 9, 6, 14, 11, 18, 13],
+      backgroundColor: '#3fb950',
+      borderRadius: 8
+    }]
+  },
+  options: {
+    plugins: { legend: { display: false } },
+    scales: {
+      y: { ticks: { color: '#8b949e' }, grid: { color: '#21262d' } },
+      x: { ticks: { color: '#8b949e' }, grid: { display: false } }
+    }
+  }
+});
+console.log('Chart.js grafiği çizildi!');`
+    }
+  },
+  {
+    name: 'Neon Parçacık',
+    libs: [],
     files: {
       html: `<canvas id="sky"></canvas>
 <div class="hud">Dokun veya gezdir · Parçacık: <b id="pcount">0</b></div>`,
@@ -202,87 +299,36 @@ function loop() {
 }
 loop();`
     }
-  },
-  {
-    name: 'Canlı Pomodoro',
-    files: {
-      html: `<div class="box">
-  <span class="tag">ODAK MODU</span>
-  <div id="clock">25:00</div>
-  <div class="row">
-    <button id="toggle">Başlat</button>
-    <button id="reset" class="ghost">Sıfırla</button>
-  </div>
-</div>`,
-      css: `body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0d1117; color: #f0f6fc; font-family: system-ui, sans-serif; }
-.box { text-align: center; padding: 24px 28px; border-radius: 22px; background: #161b22; border: 1px solid #30363d; }
-.tag { font-size: 11px; letter-spacing: 1px; color: #e3b341; font-weight: 700; }
-#clock { font-size: 46px; font-weight: 800; font-family: ui-monospace, monospace; margin: 10px 0 18px; color: #3fb950; }
-.row { display: flex; gap: 10px; justify-content: center; }
-button { border: 0; border-radius: 12px; padding: 9px 18px; background: #3fb950; color: #08130b; font-weight: 700; cursor: pointer; }
-button.ghost { background: #21262d; color: #c9d1d9; }`,
-      js: `let sec = 25 * 60;
-let timer = null;
-const clock = document.getElementById('clock');
-const toggle = document.getElementById('toggle');
-const reset = document.getElementById('reset');
+  }
+];
 
-function render() {
-  const m = String(Math.floor(sec / 60)).padStart(2, '0');
-  const s = String(sec % 60).padStart(2, '0');
-  clock.textContent = m + ':' + s;
+const JS_TEMPLATES: { name: string; ts: boolean; code: string }[] = [
+  {
+    name: 'TypeScript Tipli',
+    ts: true,
+    code: `interface RepoStats {
+  ad: string;
+  dil: string;
+  yildiz: number;
 }
 
-toggle.onclick = () => {
-  if (timer) {
-    clearInterval(timer);
-    timer = null;
-    toggle.textContent = 'Devam Et';
-    console.log('Duraklatıldı:', clock.textContent);
-  } else {
-    toggle.textContent = 'Duraklat';
-    timer = setInterval(() => {
-      if (sec > 0) sec--;
-      render();
-    }, 1000);
-    console.log('Odak sayacı başladı!');
-  }
-};
-
-reset.onclick = () => {
-  clearInterval(timer);
-  timer = null;
-  sec = 25 * 60;
-  toggle.textContent = 'Başlat';
-  render();
-};`
-    }
-  }
+const projeler: RepoStats[] = [
+  { ad: "SamedHub", dil: "TypeScript", yildiz: 64 },
+  { ad: "KodLab-Py", dil: "Python", yildiz: 41 },
+  { ad: "MobilKit", dil: "CSS", yildiz: 33 }
 ];
 
-const JS_TEMPLATES: { name: string; code: string }[] = [
-  {
-    name: 'Async / Table',
-    code: `// Top-level async/await & console.table destekli!
-console.time("analiz");
-
-const projeler = [
-  { ad: "SamedHub", dil: "TypeScript", yildiz: 48 },
-  { ad: "MobilUI", dil: "CSS", yildiz: 29 },
-  { ad: "FastAPI-Kit", dil: "Python", yildiz: 34 }
-];
+function toplamYildiz(liste: RepoStats[]): number {
+  return liste.reduce((acc, p) => acc + p.yildiz, 0);
+}
 
 console.table(projeler);
-
-await new Promise((r) => setTimeout(r, 120));
-const toplam = projeler.reduce((acc, p) => acc + p.yildiz, 0);
-console.log("Toplam yıldız:", toplam);
-console.timeEnd("analiz");`
+console.log("Toplam yıldız:", toplamYildiz(projeler));`
   },
   {
-    name: 'Algoritma Benchmark',
-    code: `// Memoize Fibonacci hız testi
-console.time("memoFib(40)");
+    name: 'Async Benchmark',
+    ts: false,
+    code: `console.time("memoFib(40)");
 const cache = new Map([[0, 0], [1, 1]]);
 
 function fib(n) {
@@ -292,51 +338,78 @@ function fib(n) {
   return val;
 }
 
-const sonuc = fib(40);
-console.log("fib(40) =", sonuc.toLocaleString("tr-TR"));
+await new Promise((r) => setTimeout(r, 80));
+console.log("fib(40) =", fib(40).toLocaleString("tr-TR"));
 console.timeEnd("memoFib(40)");`
+  }
+];
+
+const PY_TEMPLATES: { name: string; code: string }[] = [
+  {
+    name: 'Veri & İstatistik',
+    code: `# Gerçek Python 3 (Tarayıcı içi CPython motoru)
+import statistics
+
+notlar = [82, 95, 78, 100, 91, 88, 94]
+print("Veri:", notlar)
+print(f"Ortalama : {statistics.mean(notlar):.2f}")
+print(f"Medyan   : {statistics.median(notlar)}")
+print(f"En Yüksek: {max(notlar)}")
+
+# Liste kavrama (list comprehension)
+kareler = [x ** 2 for x in range(1, 8)]
+print("Kareler  :", kareler)`
   },
   {
-    name: 'Şifre & İstatistik',
-    code: `function gucluSifre(uzunluk = 16) {
-  const havuz = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
-  let out = "";
-  for (let i = 0; i < uzunluk; i++) {
-    out += havuz[Math.floor(Math.random() * havuz.length)];
-  }
-  return out;
+    name: 'Asal Sayılar',
+    code: `def asal_bul(limit):
+  elek = [True] * (limit + 1)
+  for n in range(2, int(limit ** 0.5) + 1):
+    if elek[n]:
+      for kat in range(n * n, limit + 1, n):
+        elek[kat] = False
+  return [i for i in range(2, limit + 1) if elek[i]]
+
+asallar = asal_bul(100)
+print(f"100'e kadar {len(asallar)} asal sayı var:")
+print(asallar)`
+  },
+  {
+    name: 'ASCII Grafik',
+    code: `diller = {
+  "TypeScript": 18,
+  "Python": 15,
+  "HTML/CSS": 12,
+  "Go": 8,
+  "Rust": 6
 }
 
-const ornekler = Array.from({ length: 4 }, (_, i) => ({
-  no: i + 1,
-  sifre: gucluSifre(14)
-}));
-console.table(ornekler);`
+print("SamedHub Dil Grafiği")
+print("-" * 34)
+for dil, puan in diller.items():
+  cubuk = "█" * puan
+  print(f"{dil:11} | {cubuk} ({puan})")`
   }
 ];
 
 const MD_TEMPLATES: { name: string; code: string }[] = [
   {
     name: 'README Şablonu',
-    code: `# SamedHub Kod Lab Pro
+    code: `# SamedHub Kod Lab Ultra
 
-Canlı **HTML / CSS / JS**, **Async Konsol** ve **Markdown / SVG** destekli geliştirici editörü.
+Gerçek **Python 3**, **TypeScript**, **Web Stüdyo (Tailwind / Chart.js / Three.js)** ve **Canlı REPL Konsolu** tek ekranda.
 
-## Hızlı Kısayollar
-- \`Ctrl/Cmd + Enter\` → Anında çalıştır
-- \`Tab\` / \`Shift + Tab\` → Akıllı girinti
-- Mobil sembol çubuğu → Tek dokunuşla \`{}\`, \`()\`, \`=>\`, \`console.log()\`
-
-\`\`\`ts
-export const hazir = true;
-\`\`\``
+## Kısayollar
+- \`Ctrl/Cmd + Enter\` → Çalıştır
+- \`Ctrl/Cmd + F\` → Bul ve Değiştir
+- \`Ctrl/Cmd + Z\` → Geri Al`
   },
   {
     name: 'SVG Diyagram',
     code: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 180">
   <rect width="420" height="180" rx="20" fill="#0d1117" stroke="#30363d"/>
   <rect x="24" y="64" width="104" height="52" rx="12" fill="#161b22" stroke="#3fb950" stroke-width="2"/>
-  <text x="76" y="95" fill="#f0f6fc" font-size="13" text-anchor="middle" font-family="monospace">Kod Yaz</text>
+  <text x="76" y="95" fill="#f0f6fc" font-size="13" text-anchor="middle" font-family="monospace">Python/TS</text>
   <path d="M132 90 L156 90" stroke="#58a6ff" stroke-width="2.5"/>
   <rect x="160" y="64" width="104" height="52" rx="12" fill="#161b22" stroke="#58a6ff" stroke-width="2"/>
   <text x="212" y="95" fill="#f0f6fc" font-size="13" text-anchor="middle" font-family="monospace">Sandbox</text>
@@ -363,8 +436,28 @@ function splitFullHtmlToWebFiles(fullHtml: string): WebFiles {
   return { html, css, js };
 }
 
-function buildConsoleBridgeScript(runId: string): string {
+function buildConsoleBridgeScript(runId: string, enablePerf = false): string {
   const safeId = JSON.stringify(runId);
+  const perfCode = enablePerf
+    ? `
+    let __frames = 0;
+    let __lastPerf = performance.now();
+    function __tickPerf() {
+      __frames++;
+      const now = performance.now();
+      if (now - __lastPerf >= 900) {
+        const fps = Math.round((__frames * 1000) / (now - __lastPerf));
+        const nodes = document.body ? document.body.getElementsByTagName('*').length : 0;
+        parent.postMessage({ source: 'samedhub-perf', runId: __RUN_ID, fps, nodes }, '*');
+        __frames = 0;
+        __lastPerf = now;
+      }
+      requestAnimationFrame(__tickPerf);
+    }
+    requestAnimationFrame(__tickPerf);
+  `
+    : '';
+
   return `
     const __RUN_ID = ${safeId};
     const __timers = {};
@@ -403,21 +496,46 @@ function buildConsoleBridgeScript(runId: string): string {
     window.addEventListener('unhandledrejection', (ev) => {
       __send('error', 'Promise hatası: ' + __fmt(ev.reason));
     });
+    window.addEventListener('message', (ev) => {
+      const msg = ev.data;
+      if (!msg || msg.source !== 'samedhub-repl') return;
+      try {
+        const val = (0, eval)(msg.code);
+        __send('repl', '← ' + __fmt(val));
+      } catch (err) {
+        __send('error', err && err.message ? err.message : String(err));
+      }
+    });
+    ${perfCode}
   `;
 }
 
-function buildWebStudioDocument(files: WebFiles, runId: string): string {
+function buildCdnScriptTags(cdnLibs: string[]): string {
+  return cdnLibs
+    .map((id) => CDN_LIBS.find((l) => l.id === id))
+    .filter((l): l is CdnLibDef => Boolean(l))
+    .map((l) => `<script src="${l.scriptUrl}"><\/script>`)
+    .join('\n');
+}
+
+function buildWebStudioDocument(
+  files: WebFiles,
+  cdnLibs: string[],
+  runId: string
+): string {
   const safeUserJs = files.js.replace(/<\/script>/gi, '<\\/script>');
+  const cdnTags = buildCdnScriptTags(cdnLibs);
   return `<!DOCTYPE html>
 <html lang="tr">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+${cdnTags}
 <style>${files.css}</style>
 </head>
 <body>
 ${files.html}
-<script>${buildConsoleBridgeScript(runId)}<\/script>
+<script>${buildConsoleBridgeScript(runId, true)}<\/script>
 <script>
 try {
 ${safeUserJs}
@@ -429,14 +547,16 @@ ${safeUserJs}
 </html>`;
 }
 
-function buildStandaloneExportHtml(files: WebFiles): string {
+function buildStandaloneExportHtml(files: WebFiles, cdnLibs: string[]): string {
   const safeUserJs = files.js.replace(/<\/script>/gi, '<\\/script>');
+  const cdnTags = buildCdnScriptTags(cdnLibs);
   return `<!DOCTYPE html>
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SamedHub Kod Lab Çıktısı</title>
+  ${cdnTags}
   <style>
 ${files.css}
   </style>
@@ -453,7 +573,7 @@ ${safeUserJs}
 function buildAsyncJsRunnerHtml(code: string, runId: string): string {
   const safeCode = JSON.stringify(code);
   return `<!DOCTYPE html><html><body><script>
-    ${buildConsoleBridgeScript(runId)}
+    ${buildConsoleBridgeScript(runId, false)}
     (async () => {
       const __start = performance.now();
       try {
@@ -469,9 +589,70 @@ function buildAsyncJsRunnerHtml(code: string, runId: string): string {
   <\/script></body></html>`;
 }
 
+// Persistent Pyodide sandbox iframe HTML (loaded on demand only in Python mode!)
+const PYODIDE_SANDBOX_HTML = `<!DOCTYPE html><html><body><script>
+  let pyodide = null;
+  let loading = false;
+  const send = (type, payload) => parent.postMessage({ source: 'samedhub-py', type, ...payload }, '*');
+
+  async function ensurePyodide() {
+    if (pyodide) return pyodide;
+    if (loading) {
+      while (!pyodide) await new Promise((r) => setTimeout(r, 80));
+      return pyodide;
+    }
+    loading = true;
+    send('status', { text: 'Python 3 motoru (Pyodide) yükleniyor...' });
+    try {
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';
+        s.onload = resolve;
+        s.onerror = () => reject(new Error('Pyodide CDN yüklenemedi. İnternet bağlantını kontrol et.'));
+        document.head.appendChild(s);
+      });
+      pyodide = await loadPyodide({
+        indexURL: 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/',
+        stdout: (txt) => send('out', { kind: 'log', text: txt }),
+        stderr: (txt) => send('out', { kind: 'error', text: txt })
+      });
+      send('ready', { text: 'Python 3.12 hazır!' });
+      return pyodide;
+    } catch (err) {
+      loading = false;
+      send('out', { kind: 'error', text: err && err.message ? err.message : String(err) });
+      throw err;
+    }
+  }
+
+  window.addEventListener('message', async (ev) => {
+    const msg = ev.data;
+    if (!msg || msg.source !== 'samedhub-py-cmd') return;
+    try {
+      const py = await ensurePyodide();
+      const start = performance.now();
+      const res = await py.runPythonAsync(msg.code);
+      if (res !== undefined && res !== null) {
+        const str = typeof res.toString === 'function' ? res.toString() : String(res);
+        if (str && msg.isRepl) send('out', { kind: 'repl', text: '← ' + str });
+        else if (str && !msg.isRepl) send('out', { kind: 'log', text: '↳ ' + str });
+      }
+      if (!msg.isRepl) {
+        send('out', { kind: 'info', text: 'Python tamamlandı (' + (performance.now() - start).toFixed(1) + ' ms)' });
+      }
+    } catch (err) {
+      send('out', { kind: 'error', text: err && err.message ? err.message : String(err) });
+    }
+  });
+
+  send('mounted', {});
+<\/script></body></html>`;
+
 export function CodePlayground({
   incoming,
   onConsumeIncoming,
+  ownedRepos = [],
+  onCommitToRepo,
   onCodeShot,
   onSaveAsSnippet,
   onNotify
@@ -480,12 +661,15 @@ export function CodePlayground({
     try {
       const raw = localStorage.getItem(DRAFT_KEY);
       if (raw) {
-        return JSON.parse(raw) as {
-          mode?: 'web' | 'js' | 'md';
-          web?: WebFiles;
-          js?: string;
-          md?: string;
-        };
+        return JSON.parse(raw) as Partial<{
+          mode: 'web' | 'js' | 'py' | 'md';
+          web: WebFiles;
+          js: string;
+          py: string;
+          md: string;
+          tsMode: boolean;
+          cdnLibs: string[];
+        }>;
       }
     } catch {
       // ignore
@@ -493,7 +677,7 @@ export function CodePlayground({
     return null;
   }, []);
 
-  const [mode, setMode] = useState<'web' | 'js' | 'md'>(
+  const [mode, setMode] = useState<'web' | 'js' | 'py' | 'md'>(
     initialDraft?.mode || 'web'
   );
   const [webTab, setWebTab] = useState<'html' | 'css' | 'js'>('html');
@@ -503,21 +687,38 @@ export function CodePlayground({
   const [jsCode, setJsCode] = useState(
     initialDraft?.js || JS_TEMPLATES[0].code
   );
+  const [tsMode, setTsMode] = useState<boolean>(initialDraft?.tsMode ?? true);
+  const [pyCode, setPyCode] = useState(
+    initialDraft?.py || PY_TEMPLATES[0].code
+  );
   const [mdCode, setMdCode] = useState(
     initialDraft?.md || MD_TEMPLATES[0].code
   );
+  const [cdnLibs, setCdnLibs] = useState<string[]>(
+    initialDraft?.cdnLibs || ['confetti']
+  );
 
   const [autoRun, setAutoRun] = useState(true);
+  const [showCdnBar, setShowCdnBar] = useState(false);
   const [viewportMode, setViewportMode] = useState<'full' | 'mobile'>('full');
   const [splitLayout, setSplitLayout] = useState(false);
   const [expandedPreview, setExpandedPreview] = useState(false);
+  const [perfStats, setPerfStats] = useState<{ fps: number; nodes: number } | null>(null);
 
   const [webPreviewSrc, setWebPreviewSrc] = useState('');
   const [jsRunnerSrc, setJsRunnerSrc] = useState('');
+  const [pyBooted, setPyBooted] = useState(false);
+  const [pyStatus, setPyStatus] = useState<string>('');
   const [logs, setLogs] = useState<ConsoleEntry[]>([]);
   const [logFilter, setLogFilter] = useState<'all' | 'log' | 'warn' | 'error'>('all');
   const [copied, setCopied] = useState(false);
 
+  // Interactive REPL input state
+  const [replInput, setReplInput] = useState('');
+  const [replHistory, setReplHistory] = useState<string[]>([]);
+  const [replHistPtr, setReplHistPtr] = useState(-1);
+
+  // Saved workspaces
   const [savedProjects, setSavedProjects] = useState<SavedLabProject[]>(() => {
     try {
       const raw = localStorage.getItem(SAVED_KEY);
@@ -530,22 +731,41 @@ export function CodePlayground({
   const [showSavedDrawer, setShowSavedDrawer] = useState(false);
   const [saveName, setSaveName] = useState('');
 
-  const activeRunIdRef = useRef<string>('');
+  // Commit to Repo inline drawer
+  const [showCommitDrawer, setShowCommitDrawer] = useState(false);
+  const [targetRepoId, setTargetRepoId] = useState('');
+  const [commitPath, setCommitPath] = useState('src/kod-lab.html');
+  const [commitMsg, setCommitMsg] = useState('Kod Lab’dan eklendi');
+  const [committing, setCommitting] = useState(false);
 
-  // Auto-save draft to localStorage
+  const activeRunIdRef = useRef<string>('');
+  const webIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const jsIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const pyIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const pendingPyCodeRef = useRef<string | null>(null);
+
+  // Auto-save draft
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
         localStorage.setItem(
           DRAFT_KEY,
-          JSON.stringify({ mode, web: webFiles, js: jsCode, md: mdCode })
+          JSON.stringify({
+            mode,
+            web: webFiles,
+            js: jsCode,
+            py: pyCode,
+            md: mdCode,
+            tsMode,
+            cdnLibs
+          })
         );
       } catch {
         // ignore quota
       }
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [mode, webFiles, jsCode, mdCode]);
+  }, [mode, webFiles, jsCode, pyCode, mdCode, tsMode, cdnLibs]);
 
   useEffect(() => {
     try {
@@ -555,105 +775,220 @@ export function CodePlayground({
     }
   }, [savedProjects]);
 
-  const executeWeb = useCallback((files: WebFiles) => {
-    const id = `web_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    activeRunIdRef.current = id;
-    setLogs([]);
-    setWebPreviewSrc(buildWebStudioDocument(files, id));
-  }, []);
-
-  const executeJs = useCallback((codeToRun: string) => {
-    const id = `js_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    activeRunIdRef.current = id;
-    setLogs([]);
-    setJsRunnerSrc(buildAsyncJsRunnerHtml(codeToRun, id));
-  }, []);
-
-  // Auto-run Web Studio with smooth debounce
-  useEffect(() => {
-    if (mode !== 'web' || !autoRun) return;
-    const t = window.setTimeout(() => {
-      executeWeb(webFiles);
-    }, 420);
-    return () => window.clearTimeout(t);
-  }, [mode, autoRun, webFiles, executeWeb]);
-
-  // Ensure initial web preview loads once when entering web mode
-  useEffect(() => {
-    if (mode === 'web' && !webPreviewSrc) {
-      executeWeb(webFiles);
-    }
-  }, [mode, webPreviewSrc, webFiles, executeWeb]);
-
-  // Handle incoming code from CodeViewer or SnippetLibrary
-  useEffect(() => {
-    if (!incoming) return;
-    setMode(incoming.mode);
-    if (incoming.mode === 'web') {
-      const split = splitFullHtmlToWebFiles(incoming.code);
-      setWebFiles(split);
-      setWebTab('html');
-      executeWeb(split);
-    } else if (incoming.mode === 'md') {
-      setMdCode(incoming.code);
-    } else {
-      setJsCode(incoming.code);
-      executeJs(incoming.code);
-    }
-    onConsumeIncoming?.();
-  }, [incoming, onConsumeIncoming, executeWeb, executeJs]);
-
-  // Listen to isolated sandbox console messages
-  useEffect(() => {
-    const onMessage = (e: MessageEvent) => {
-      const data = e.data;
-      if (
-        !data ||
-        typeof data !== 'object' ||
-        data.source !== 'samedhub-runner' ||
-        data.runId !== activeRunIdRef.current
-      ) {
-        return;
-      }
+  const appendLog = useCallback(
+    (kind: ConsoleEntry['kind'], text: string) => {
       const time = new Date().toLocaleTimeString('tr-TR', {
         hour: '2-digit',
         minute: '2-digit',
         second: '2-digit'
       });
-      setLogs((prev) => [
-        ...prev.slice(-80),
-        {
-          kind: data.kind || 'log',
-          text: String(data.text ?? ''),
-          time
+      setLogs((prev) => [...prev.slice(-85), { kind, text, time }]);
+    },
+    []
+  );
+
+  const executeWeb = useCallback(
+    (files: WebFiles, libs: string[]) => {
+      const id = `web_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      activeRunIdRef.current = id;
+      setLogs([]);
+      setPerfStats(null);
+      setWebPreviewSrc(buildWebStudioDocument(files, libs, id));
+    },
+    []
+  );
+
+  const executeJs = useCallback((codeToRun: string, isTs: boolean) => {
+    const id = `js_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    activeRunIdRef.current = id;
+    setLogs([]);
+    const runnable = isTs ? stripTypeScriptTypes(codeToRun) : codeToRun;
+    setJsRunnerSrc(buildAsyncJsRunnerHtml(runnable, id));
+  }, []);
+
+  const executePy = useCallback(
+    (codeToRun: string, isRepl = false) => {
+      if (!isRepl) setLogs([]);
+      if (!pyBooted) {
+        pendingPyCodeRef.current = codeToRun;
+        setPyBooted(true);
+        setPyStatus('Python 3 motoru başlatılıyor...');
+        return;
+      }
+      const win = pyIframeRef.current?.contentWindow;
+      if (win) {
+        win.postMessage(
+          { source: 'samedhub-py-cmd', code: codeToRun, isRepl },
+          '*'
+        );
+      } else {
+        pendingPyCodeRef.current = codeToRun;
+      }
+    },
+    [pyBooted]
+  );
+
+  // Auto-run Web Studio with debounce
+  useEffect(() => {
+    if (mode !== 'web' || !autoRun) return;
+    const t = window.setTimeout(() => {
+      executeWeb(webFiles, cdnLibs);
+    }, 450);
+    return () => window.clearTimeout(t);
+  }, [mode, autoRun, webFiles, cdnLibs, executeWeb]);
+
+  useEffect(() => {
+    if (mode === 'web' && !webPreviewSrc) {
+      executeWeb(webFiles, cdnLibs);
+    }
+  }, [mode, webPreviewSrc, webFiles, cdnLibs, executeWeb]);
+
+  // Handle incoming code from CodeViewer, SnippetLibrary, or ?lab=... shared link
+  useEffect(() => {
+    if (!incoming) return;
+    if (incoming.sharedState) {
+      const s = incoming.sharedState;
+      setMode(s.m);
+      if (s.w) setWebFiles(s.w);
+      if (s.j !== undefined) setJsCode(s.j);
+      if (s.p !== undefined) setPyCode(s.p);
+      if (s.d !== undefined) setMdCode(s.d);
+      if (s.ts !== undefined) setTsMode(s.ts);
+      if (s.libs) setCdnLibs(s.libs);
+      if (s.m === 'web' && s.w) executeWeb(s.w, s.libs || []);
+      else if (s.m === 'js' && s.j !== undefined) executeJs(s.j, Boolean(s.ts));
+      else if (s.m === 'py' && s.p !== undefined) executePy(s.p);
+      onConsumeIncoming?.();
+      return;
+    }
+
+    setMode(incoming.mode);
+    if (incoming.mode === 'web') {
+      const split = splitFullHtmlToWebFiles(incoming.code);
+      setWebFiles(split);
+      setWebTab('html');
+      executeWeb(split, cdnLibs);
+    } else if (incoming.mode === 'py') {
+      setPyCode(incoming.code);
+      executePy(incoming.code);
+    } else if (incoming.mode === 'md') {
+      setMdCode(incoming.code);
+    } else {
+      const useTs = Boolean(incoming.tsMode);
+      setTsMode(useTs);
+      setJsCode(incoming.code);
+      executeJs(incoming.code, useTs);
+    }
+    onConsumeIncoming?.();
+  }, [incoming, onConsumeIncoming, cdnLibs, executeWeb, executeJs, executePy]);
+
+  // Listen to sandbox console, performance HUD, and Pyodide messages
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      const data = e.data;
+      if (!data || typeof data !== 'object') return;
+
+      if (
+        data.source === 'samedhub-runner' &&
+        data.runId === activeRunIdRef.current
+      ) {
+        appendLog(data.kind || 'log', String(data.text ?? ''));
+      } else if (
+        data.source === 'samedhub-perf' &&
+        data.runId === activeRunIdRef.current
+      ) {
+        setPerfStats({ fps: Number(data.fps) || 0, nodes: Number(data.nodes) || 0 });
+      } else if (data.source === 'samedhub-py') {
+        if (data.type === 'mounted' && pendingPyCodeRef.current) {
+          const code = pendingPyCodeRef.current;
+          pendingPyCodeRef.current = null;
+          pyIframeRef.current?.contentWindow?.postMessage(
+            { source: 'samedhub-py-cmd', code, isRepl: false },
+            '*'
+          );
+        } else if (data.type === 'status') {
+          setPyStatus(String(data.text || ''));
+        } else if (data.type === 'ready') {
+          setPyStatus('Python 3.12 hazır');
+          appendLog('info', String(data.text || 'Python 3.12 hazır'));
+        } else if (data.type === 'out') {
+          appendLog(data.kind || 'log', String(data.text ?? ''));
         }
-      ]);
+      }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, []);
+  }, [appendLog]);
 
   const handleRun = useCallback(() => {
     playCommitSuccess();
     if (mode === 'web') {
-      executeWeb(webFiles);
+      executeWeb(webFiles, cdnLibs);
       onNotify('Web Stüdyo çalıştırıldı');
+    } else if (mode === 'py') {
+      executePy(pyCode);
     } else if (mode === 'md') {
       onNotify('Önizleme güncel');
     } else {
-      executeJs(jsCode);
+      executeJs(jsCode, tsMode);
     }
-  }, [mode, webFiles, jsCode, executeWeb, executeJs, onNotify]);
+  }, [mode, webFiles, cdnLibs, pyCode, jsCode, tsMode, executeWeb, executePy, executeJs, onNotify]);
+
+  const handleReplSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const expr = replInput.trim();
+    if (!expr) return;
+    playTap(580);
+    setReplHistory((prev) => [expr, ...prev.filter((x) => x !== expr).slice(0, 19)]);
+    setReplHistPtr(-1);
+    setReplInput('');
+    appendLog('repl', `${mode === 'py' ? '>>>' : '>'} ${expr}`);
+
+    if (mode === 'py') {
+      executePy(expr, true);
+    } else if (mode === 'web') {
+      webIframeRef.current?.contentWindow?.postMessage(
+        { source: 'samedhub-repl', code: expr },
+        '*'
+      );
+    } else if (mode === 'js') {
+      const target = jsIframeRef.current?.contentWindow;
+      if (target) {
+        target.postMessage(
+          { source: 'samedhub-repl', code: tsMode ? stripTypeScriptTypes(expr) : expr },
+          '*'
+        );
+      } else {
+        executeJs(expr, tsMode);
+      }
+    }
+  };
 
   const activeCode =
-    mode === 'web' ? webFiles[webTab] : mode === 'md' ? mdCode : jsCode;
+    mode === 'web'
+      ? webFiles[webTab]
+      : mode === 'py'
+        ? pyCode
+        : mode === 'md'
+          ? mdCode
+          : jsCode;
 
-  const activeEditorLang =
-    mode === 'web' ? webTab : mode === 'md' ? 'md' : 'js';
+  const activeEditorLang: EditorLanguage =
+    mode === 'web'
+      ? webTab
+      : mode === 'py'
+        ? 'py'
+        : mode === 'md'
+          ? 'md'
+          : tsMode
+            ? 'ts'
+            : 'js';
 
   const setActiveCode = (next: string) => {
     if (mode === 'web') {
       setWebFiles((prev) => ({ ...prev, [webTab]: next }));
+    } else if (mode === 'py') {
+      setPyCode(next);
     } else if (mode === 'md') {
       setMdCode(next);
     } else {
@@ -661,12 +996,44 @@ export function CodePlayground({
     }
   };
 
+  const getExportContentAndMeta = () => {
+    if (mode === 'web') {
+      return {
+        content: buildStandaloneExportHtml(webFiles, cdnLibs),
+        ext: 'html',
+        language: 'HTML/CSS',
+        defaultPath: 'src/kod-lab.html'
+      };
+    }
+    if (mode === 'py') {
+      return {
+        content: pyCode,
+        ext: 'py',
+        language: 'Python',
+        defaultPath: 'src/main.py'
+      };
+    }
+    if (mode === 'md') {
+      return {
+        content: mdCode,
+        ext: 'md',
+        language: 'Markdown',
+        defaultPath: 'docs/notlar.md'
+      };
+    }
+    return {
+      content: jsCode,
+      ext: tsMode ? 'ts' : 'js',
+      language: tsMode ? 'TypeScript' : 'JavaScript',
+      defaultPath: tsMode ? 'src/script.ts' : 'src/script.js'
+    };
+  };
+
   const handleCopy = async () => {
     playTap(600);
     try {
-      const payload =
-        mode === 'web' ? buildStandaloneExportHtml(webFiles) : activeCode;
-      await navigator.clipboard.writeText(payload);
+      const { content } = getExportContentAndMeta();
+      await navigator.clipboard.writeText(content);
       setCopied(true);
       onNotify(mode === 'web' ? 'Tam HTML kopyalandı' : 'Kod kopyalandı');
       setTimeout(() => setCopied(false), 1500);
@@ -675,11 +1042,45 @@ export function CodePlayground({
     }
   };
 
+  const handleShareLink = async () => {
+    playTap(620);
+    const payload: SharedLabState = {
+      m: mode,
+      w: mode === 'web' ? webFiles : undefined,
+      j: mode === 'js' ? jsCode : undefined,
+      p: mode === 'py' ? pyCode : undefined,
+      d: mode === 'md' ? mdCode : undefined,
+      ts: mode === 'js' ? tsMode : undefined,
+      libs: mode === 'web' ? cdnLibs : undefined
+    };
+    const token = await encodeLabShare(payload);
+    const url = `${window.location.origin}/?lab=${token}`;
+
+    if (typeof navigator !== 'undefined' && 'share' in navigator) {
+      try {
+        await navigator.share({
+          title: 'SamedHub Kod Lab Paylaşımı',
+          text: 'Bu canlı kodu SamedHub Kod Lab’da açıp çalıştır:',
+          url
+        });
+        onNotify('Canlı kod linki paylaşıldı!');
+        return;
+      } catch {
+        // fallback to clipboard
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(url);
+      onNotify('Paylaşılabilir canlı ?lab linki kopyalandı!');
+    } catch {
+      onNotify('Link oluşturuldu ama kopyalanamadı');
+    }
+  };
+
   const handleDownloadCode = () => {
     playTap(580);
-    const ext = mode === 'web' ? 'html' : mode === 'md' ? 'md' : 'js';
-    const content =
-      mode === 'web' ? buildStandaloneExportHtml(webFiles) : activeCode;
+    const { content, ext } = getExportContentAndMeta();
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -702,7 +1103,10 @@ export function CodePlayground({
       mode,
       web: webFiles,
       js: jsCode,
+      py: pyCode,
       md: mdCode,
+      tsMode,
+      cdnLibs,
       updatedAt: new Date().toLocaleTimeString('tr-TR', {
         hour: '2-digit',
         minute: '2-digit'
@@ -717,29 +1121,65 @@ export function CodePlayground({
   const handleSaveToCloudSnippet = async () => {
     if (!onSaveAsSnippet) return;
     playTap(600);
-    const code =
-      mode === 'web' ? buildStandaloneExportHtml(webFiles) : activeCode;
-    const language =
-      mode === 'web'
-        ? 'HTML/CSS'
-        : mode === 'md'
-          ? 'Markdown'
-          : 'JavaScript';
+    const { content, language } = getExportContentAndMeta();
     const title =
       saveName.trim() ||
-      (mode === 'web'
-        ? 'Kod Lab Web Tasarımı'
-        : mode === 'md'
-          ? 'Kod Lab Markdown Notu'
-          : 'Kod Lab JS Parçacığı');
-    await onSaveAsSnippet({ title, code, language });
+      `Kod Lab (${language})`;
+    await onSaveAsSnippet({ title, code: content, language });
+  };
+
+  const openCommitDrawer = () => {
+    playTap(560);
+    const { defaultPath } = getExportContentAndMeta();
+    setCommitPath(defaultPath);
+    setCommitMsg(`Kod Lab’dan ${defaultPath} eklendi`);
+    if (ownedRepos.length > 0 && !targetRepoId) {
+      setTargetRepoId(ownedRepos[0].id);
+    }
+    setShowCommitDrawer((v) => !v);
+    setShowSavedDrawer(false);
+  };
+
+  const handleCommitSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onCommitToRepo || !targetRepoId || committing) return;
+    const cleanPath = commitPath.trim().replace(/^\/+/, '');
+    if (!/^[a-zA-Z0-9._/-]+$/.test(cleanPath)) {
+      onNotify('Dosya yolu geçersiz karakter içeriyor');
+      return;
+    }
+    setCommitting(true);
+    try {
+      const { content, language } = getExportContentAndMeta();
+      await onCommitToRepo({
+        repoId: targetRepoId,
+        path: cleanPath,
+        content: content.slice(0, 24500),
+        language,
+        commitMessage: commitMsg.trim() || `${cleanPath} güncellendi`
+      });
+      setShowCommitDrawer(false);
+    } finally {
+      setCommitting(false);
+    }
+  };
+
+  const toggleCdnLib = (id: string) => {
+    playTap(540);
+    setCdnLibs((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
   };
 
   const filteredLogs = useMemo(() => {
     if (logFilter === 'all') return logs;
     if (logFilter === 'log')
       return logs.filter(
-        (l) => l.kind === 'log' || l.kind === 'info' || l.kind === 'table'
+        (l) =>
+          l.kind === 'log' ||
+          l.kind === 'info' ||
+          l.kind === 'table' ||
+          l.kind === 'repl'
       );
     return logs.filter((l) => l.kind === logFilter);
   }, [logs, logFilter]);
@@ -751,75 +1191,125 @@ export function CodePlayground({
     <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 space-y-3.5 animate-spring">
       {/* Top Mode & Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--bg)] p-1 text-xs">
-          <button
-            type="button"
-            onClick={() => {
-              playTap(540);
-              setMode('web');
-            }}
-            className="btn-spring inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold"
-            style={{
-              backgroundColor: mode === 'web' ? 'var(--surface-2)' : 'transparent',
-              color: mode === 'web' ? 'var(--fg)' : 'var(--muted)'
-            }}
-          >
-            <Eye className="h-3.5 w-3.5 text-[var(--link)]" />
-            <span>Web Stüdyo</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playTap(520);
-              setMode('js');
-            }}
-            className="btn-spring inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold"
-            style={{
-              backgroundColor: mode === 'js' ? 'var(--surface-2)' : 'transparent',
-              color: mode === 'js' ? 'var(--fg)' : 'var(--muted)'
-            }}
-          >
-            <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>JS / Async</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playTap(560);
-              setMode('md');
-            }}
-            className="btn-spring inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold"
-            style={{
-              backgroundColor: mode === 'md' ? 'var(--surface-2)' : 'transparent',
-              color: mode === 'md' ? 'var(--fg)' : 'var(--muted)'
-            }}
-          >
-            <FileText className="h-3.5 w-3.5 text-[var(--star)]" />
-            <span>MD / SVG</span>
-          </button>
+        <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--bg)] p-1 text-xs overflow-x-auto max-w-full">
+          {(
+            [
+              ['web', 'Web', Eye, 'var(--link)'],
+              ['js', tsMode ? 'TS / JS' : 'JS / TS', Terminal, 'var(--accent)'],
+              ['py', 'Python 3', FileCode2, '#3572A5'],
+              ['md', 'MD/SVG', FileText, 'var(--star)']
+            ] as const
+          ).map(([id, label, Icon, col]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                playTap(540);
+                setMode(id);
+              }}
+              className="btn-spring inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold whitespace-nowrap"
+              style={{
+                backgroundColor: mode === id ? 'var(--surface-2)' : 'transparent',
+                color: mode === id ? 'var(--fg)' : 'var(--muted)'
+              }}
+            >
+              <Icon className="h-3.5 w-3.5" style={{ color: col }} />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           {mode === 'web' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(520);
+                  setAutoRun((v) => !v);
+                  onNotify(!autoRun ? 'Canlı otomatik çalıştırma açık' : 'Manuel çalıştırma modu');
+                }}
+                className="btn-spring inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold"
+                style={{
+                  borderColor: autoRun ? 'var(--accent)' : 'var(--border)',
+                  backgroundColor: autoRun
+                    ? 'color-mix(in srgb, var(--accent) 14%, var(--bg))'
+                    : 'var(--bg)',
+                  color: autoRun ? 'var(--accent)' : 'var(--muted)'
+                }}
+                title="Yazarken otomatik çalıştır"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Canlı</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(520);
+                  setShowCdnBar((v) => !v);
+                }}
+                className="btn-spring inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold"
+                style={{
+                  borderColor:
+                    showCdnBar || cdnLibs.length > 0
+                      ? 'var(--link)'
+                      : 'var(--border)',
+                  backgroundColor: 'var(--bg)',
+                  color:
+                    showCdnBar || cdnLibs.length > 0
+                      ? 'var(--link)'
+                      : 'var(--muted)'
+                }}
+                title="Harici CDN kütüphane ekle (Tailwind, Chart.js, Three.js...)"
+              >
+                <Package className="h-3.5 w-3.5" />
+                <span className="mono text-[11px]">{cdnLibs.length}</span>
+              </button>
+            </>
+          )}
+
+          {mode === 'js' && (
             <button
               type="button"
               onClick={() => {
-                playTap(520);
-                setAutoRun((v) => !v);
-                onNotify(!autoRun ? 'Canlı otomatik çalıştırma açık' : 'Manuel çalıştırma modu');
+                playTap(540);
+                setTsMode((v) => !v);
+                onNotify(!tsMode ? 'TypeScript modu aktif' : 'Saf JavaScript modu');
               }}
-              className="btn-spring inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold"
+              className="btn-spring inline-flex h-9 items-center rounded-xl border px-2.5 mono text-xs font-bold"
               style={{
-                borderColor: autoRun ? 'var(--accent)' : 'var(--border)',
-                backgroundColor: autoRun
-                  ? 'color-mix(in srgb, var(--accent) 14%, var(--bg))'
+                borderColor: tsMode ? '#3178C6' : 'var(--border)',
+                backgroundColor: tsMode
+                  ? 'rgba(49, 120, 198, 0.16)'
                   : 'var(--bg)',
-                color: autoRun ? 'var(--accent)' : 'var(--muted)'
+                color: tsMode ? '#58A6FF' : 'var(--muted)'
               }}
-              title="Yazarken otomatik çalıştır"
+              title="TypeScript tip dönüştürücüyü aç/kapat"
             >
-              <Zap className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Canlı</span>
+              {tsMode ? 'TS' : 'JS'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleShareLink}
+            className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--link)]"
+            aria-label="Canlı kod linki paylaş"
+            title="Paylaşılabilir canlı ?lab linki oluştur"
+          >
+            <Link2 className="h-3.5 w-3.5" />
+          </button>
+
+          {onCommitToRepo && (
+            <button
+              type="button"
+              onClick={openCommitDrawer}
+              className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--accent)]"
+              aria-label="Repoya commit et"
+              title="Doğrudan SamedHub reposuna commit et"
+            >
+              <GitCommitHorizontal className="h-4 w-4" />
             </button>
           )}
 
@@ -828,8 +1318,9 @@ export function CodePlayground({
             onClick={() => {
               playTap(500);
               setShowSavedDrawer((v) => !v);
+              setShowCommitDrawer(false);
             }}
-            className="btn-spring inline-flex h-9 items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs font-medium text-[var(--fg)]"
+            className="btn-spring inline-flex h-9 items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2 text-xs font-medium text-[var(--fg)]"
             title="Kayıtlı çalışmalarım"
           >
             <FolderOpen className="h-3.5 w-3.5 text-[var(--star)]" />
@@ -849,19 +1340,27 @@ export function CodePlayground({
                         : webTab === 'css'
                           ? 'style.css'
                           : 'script.js'
-                      : mode === 'md'
-                        ? 'README.md'
-                        : 'playground.js',
+                      : mode === 'py'
+                        ? 'main.py'
+                        : mode === 'md'
+                          ? 'README.md'
+                          : tsMode
+                            ? 'playground.ts'
+                            : 'playground.js',
                   language:
                     mode === 'web'
                       ? webTab.toUpperCase()
-                      : mode === 'md'
-                        ? 'Markdown'
-                        : 'JavaScript',
+                      : mode === 'py'
+                        ? 'Python'
+                        : mode === 'md'
+                          ? 'Markdown'
+                          : tsMode
+                            ? 'TypeScript'
+                            : 'JavaScript',
                   code: activeCode
                 });
               }}
-              className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--link)]"
+              className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)]"
               aria-label="Kod kartı PNG oluştur"
               title="Kod kartı PNG oluştur"
             >
@@ -873,9 +1372,9 @@ export function CodePlayground({
             <button
               type="button"
               onClick={handleSaveToCloudSnippet}
-              className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--accent)]"
-              aria-label="Snippet kütüphanesine kaydet"
-              title="Snippet olarak buluta kaydet"
+              className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)]"
+              aria-label="Snippet olarak kaydet"
+              title="Snippet kütüphanesine buluta kaydet"
             >
               <BookmarkPlus className="h-3.5 w-3.5" />
             </button>
@@ -918,6 +1417,115 @@ export function CodePlayground({
         </div>
       </div>
 
+      {/* CDN Package Manager Bar (Web Studio) */}
+      {mode === 'web' && showCdnBar && (
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3 space-y-2 animate-spring">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-[var(--fg)]">
+              Tek Tıkla CDN Kütüphane Ekle
+            </span>
+            <span className="text-[11px] text-[var(--muted)]">
+              Önizleme &amp; dışa aktarmaya otomatik eklenir
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {CDN_LIBS.map((lib) => {
+              const active = cdnLibs.includes(lib.id);
+              return (
+                <button
+                  key={lib.id}
+                  type="button"
+                  onClick={() => toggleCdnLib(lib.id)}
+                  className="btn-spring rounded-full border px-3 py-1 text-xs font-semibold"
+                  style={{
+                    borderColor: active ? 'var(--accent)' : 'var(--border)',
+                    backgroundColor: active
+                      ? 'color-mix(in srgb, var(--accent) 16%, var(--bg))'
+                      : 'var(--surface)',
+                    color: active ? 'var(--accent)' : 'var(--muted)'
+                  }}
+                >
+                  {active ? '✓ ' : '+ '}
+                  {lib.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Commit Directly to SamedHub Repo Drawer */}
+      {showCommitDrawer && onCommitToRepo && (
+        <form
+          onSubmit={handleCommitSubmit}
+          className="rounded-2xl border border-[var(--accent)]/40 bg-[var(--bg)] p-3.5 space-y-2.5 animate-spring"
+        >
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fg)]">
+              <GitCommitHorizontal className="h-4 w-4 text-[var(--accent)]" />
+              <span>Kod Lab’dan Doğrudan Repoya Commit Et</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowCommitDrawer(false)}
+              className="text-[var(--muted)]"
+              aria-label="Kapat"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {ownedRepos.length === 0 ? (
+            <p className="text-xs text-[var(--muted)] m-0">
+              Önce giriş yapıp en az bir repo oluşturmalısın; sonra buradan tek tıkla commit edebilirsin.
+            </p>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  value={targetRepoId}
+                  onChange={(e) => setTargetRepoId(e.target.value)}
+                  className="mono min-h-[36px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--fg)] outline-none"
+                >
+                  {ownedRepos.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} ({r.isPublic ? 'Açık' : 'Gizli'})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={commitPath}
+                  onChange={(e) => setCommitPath(e.target.value)}
+                  placeholder="src/dosya.ts"
+                  className="mono min-h-[36px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--fg)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  required
+                  maxLength={140}
+                  value={commitMsg}
+                  onChange={(e) => setCommitMsg(e.target.value)}
+                  placeholder="Commit mesajı..."
+                  className="flex-1 min-h-[36px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--fg)] outline-none focus:border-[var(--accent)]"
+                />
+                <button
+                  type="submit"
+                  disabled={committing}
+                  className="btn-spring min-h-[36px] rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)] disabled:opacity-60"
+                >
+                  {committing ? 'Commit...' : 'Commit Et'}
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      )}
+
       {/* Saved Workspaces Drawer */}
       {showSavedDrawer && (
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-2.5 animate-spring">
@@ -927,7 +1535,7 @@ export function CodePlayground({
               maxLength={50}
               value={saveName}
               onChange={(e) => setSaveName(e.target.value)}
-              placeholder="Çalışma adı (örn: 3D Kart Denemesi)"
+              placeholder="Çalışma adı (örn: Python Analiz)"
               className="flex-1 min-h-[36px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--fg)] outline-none focus:border-[var(--accent)]"
             />
             <button
@@ -958,9 +1566,13 @@ export function CodePlayground({
                       setMode(proj.mode);
                       setWebFiles(proj.web);
                       setJsCode(proj.js);
+                      setPyCode(proj.py || PY_TEMPLATES[0].code);
                       setMdCode(proj.md);
-                      if (proj.mode === 'web') executeWeb(proj.web);
-                      else if (proj.mode === 'js') executeJs(proj.js);
+                      setTsMode(Boolean(proj.tsMode));
+                      setCdnLibs(proj.cdnLibs || []);
+                      if (proj.mode === 'web') executeWeb(proj.web, proj.cdnLibs || []);
+                      else if (proj.mode === 'js') executeJs(proj.js, Boolean(proj.tsMode));
+                      else if (proj.mode === 'py') executePy(proj.py || PY_TEMPLATES[0].code);
                       setShowSavedDrawer(false);
                       onNotify(`"${proj.name}" yüklendi`);
                     }}
@@ -1004,54 +1616,76 @@ export function CodePlayground({
                   type="button"
                   onClick={() => {
                     playTap(520);
+                    const nextLibs = tpl.libs || [];
+                    setCdnLibs(nextLibs);
                     setWebFiles(tpl.files);
-                    executeWeb(tpl.files);
+                    executeWeb(tpl.files, nextLibs);
                   }}
                   className="btn-spring rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--fg)]"
                 >
                   {tpl.name}
                 </button>
               ))
-            : mode === 'md'
-              ? MD_TEMPLATES.map((tpl) => (
+            : mode === 'py'
+              ? PY_TEMPLATES.map((tpl) => (
                   <button
                     key={tpl.name}
                     type="button"
                     onClick={() => {
                       playTap(520);
-                      setMdCode(tpl.code);
+                      setPyCode(tpl.code);
+                      executePy(tpl.code);
                     }}
                     className="btn-spring rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--fg)]"
                   >
                     {tpl.name}
                   </button>
                 ))
-              : JS_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.name}
-                    type="button"
-                    onClick={() => {
-                      playTap(520);
-                      setJsCode(tpl.code);
-                      executeJs(tpl.code);
-                    }}
-                    className="btn-spring rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--fg)]"
-                  >
-                    {tpl.name}
-                  </button>
-                ))}
+              : mode === 'md'
+                ? MD_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.name}
+                      type="button"
+                      onClick={() => {
+                        playTap(520);
+                        setMdCode(tpl.code);
+                      }}
+                      className="btn-spring rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--fg)]"
+                    >
+                      {tpl.name}
+                    </button>
+                  ))
+                : JS_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.name}
+                      type="button"
+                      onClick={() => {
+                        playTap(520);
+                        setTsMode(tpl.ts);
+                        setJsCode(tpl.code);
+                        executeJs(tpl.code, tpl.ts);
+                      }}
+                      className="btn-spring rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--fg)]"
+                    >
+                      {tpl.name}
+                    </button>
+                  ))}
           <button
             type="button"
             onClick={() => {
               playTap(420);
               if (mode === 'web') {
                 setWebFiles(WEB_TEMPLATES[0].files);
-                executeWeb(WEB_TEMPLATES[0].files);
+                setCdnLibs(WEB_TEMPLATES[0].libs || []);
+                executeWeb(WEB_TEMPLATES[0].files, WEB_TEMPLATES[0].libs || []);
+              } else if (mode === 'py') {
+                setPyCode(PY_TEMPLATES[0].code);
               } else if (mode === 'md') {
                 setMdCode(MD_TEMPLATES[0].code);
               } else {
+                setTsMode(JS_TEMPLATES[0].ts);
                 setJsCode(JS_TEMPLATES[0].code);
-                executeJs(JS_TEMPLATES[0].code);
+                executeJs(JS_TEMPLATES[0].code, JS_TEMPLATES[0].ts);
               }
               onNotify('Editör sıfırlandı');
             }}
@@ -1077,7 +1711,7 @@ export function CodePlayground({
         </button>
       </div>
 
-      {/* Main Workspace Grid (Stacked on mobile, optional Split on desktop) */}
+      {/* Main Workspace Grid */}
       <div
         className={`grid gap-3.5 ${
           splitLayout ? 'grid-cols-1 md:grid-cols-2 items-start' : 'grid-cols-1'
@@ -1085,7 +1719,6 @@ export function CodePlayground({
       >
         {/* Editor Column */}
         <div className="space-y-2 min-w-0">
-          {/* Web Studio 3-File Tabs */}
           {mode === 'web' && (
             <div className="flex items-center gap-1.5">
               {(
@@ -1130,7 +1763,7 @@ export function CodePlayground({
             value={activeCode}
             onChange={setActiveCode}
             language={activeEditorLang}
-            minHeight={splitLayout ? 340 : mode === 'web' ? 250 : 230}
+            minHeight={splitLayout ? 350 : mode === 'web' ? 250 : 240}
             onRun={handleRun}
             onQuickSave={handleSaveWorkspace}
             placeholder="Kodunu buraya yaz..."
@@ -1142,9 +1775,15 @@ export function CodePlayground({
           {mode === 'web' && (
             <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg)]">
               <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-[11px] text-[var(--muted)]">
-                <div className="flex items-center gap-1.5">
-                  <FileCode2 className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span>Canlı Önizleme</span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileCode2 className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
+                  <span className="truncate">Canlı Önizleme</span>
+                  {perfStats && (
+                    <span className="hidden xs:inline-flex sm:inline-flex items-center gap-1 rounded-md bg-[var(--bg)] border border-[var(--border)] px-1.5 py-0.5 mono text-[10px] text-[var(--accent)]">
+                      <Activity className="h-2.5 w-2.5" />
+                      {perfStats.fps} FPS · {perfStats.nodes} DOM
+                    </span>
+                  )}
                   {errorCount > 0 && (
                     <span className="rounded-full bg-[var(--danger)]/15 px-1.5 py-0.5 mono text-[10px] font-bold text-[var(--danger)]">
                       {errorCount} hata
@@ -1152,7 +1791,7 @@ export function CodePlayground({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -1195,6 +1834,7 @@ export function CodePlayground({
 
               <div className="bg-[#090d14] flex justify-center">
                 <iframe
+                  ref={webIframeRef}
                   title="Web Stüdyo Canlı Önizleme"
                   sandbox="allow-scripts"
                   srcDoc={webPreviewSrc}
@@ -1235,15 +1875,21 @@ export function CodePlayground({
             </div>
           )}
 
-          {/* Integrated Console Drawer (Active in BOTH Web Studio & JS/Async modes!) */}
+          {/* Integrated Console + Interactive REPL Command Line */}
           {mode !== 'md' && (
             <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg)]">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-[11px] text-[var(--muted)]">
                 <div className="flex items-center gap-1.5">
                   <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
                   <span>
-                    {mode === 'web' ? 'Önizleme Konsolu' : 'Async JS Konsolu'} (
-                    {logs.length})
+                    {mode === 'py'
+                      ? pyStatus || 'Python 3 Konsolu'
+                      : mode === 'web'
+                        ? 'Önizleme Konsolu'
+                        : tsMode
+                          ? 'TypeScript / Async Konsol'
+                          : 'Async JS Konsolu'}{' '}
+                    ({logs.length})
                   </span>
                 </div>
 
@@ -1291,14 +1937,16 @@ export function CodePlayground({
 
               <div
                 className={`code-scroll overflow-y-auto p-3 mono text-xs space-y-1.5 ${
-                  mode === 'web' ? 'min-h-[82px] max-h-40' : 'min-h-[140px] max-h-64'
+                  mode === 'web' ? 'min-h-[76px] max-h-40' : 'min-h-[140px] max-h-64'
                 }`}
               >
                 {filteredLogs.length === 0 ? (
                   <p className="text-[var(--muted)] m-0">
-                    {mode === 'web'
-                      ? 'Web uygulamasındaki console.log ve çalışma zamanı hataları burada canlı görünür.'
-                      : 'Kodu çalıştırmak için Çalıştır butonuna dokun (veya Ctrl/Cmd + Enter).'}
+                    {mode === 'py'
+                      ? 'Python 3 kodunu çalıştırmak için Çalıştır butonuna dokun (ilk seferde tarayıcı içi CPython motoru yüklenir).'
+                      : mode === 'web'
+                        ? 'Web uygulamasındaki console.log ve hatalar burada görünür; alttaki REPL’den canlı ifade çalıştırabilirsin.'
+                        : 'Kodu çalıştırmak için Çalıştır butonuna dokun (Ctrl/Cmd + Enter).'}
                   </p>
                 ) : (
                   filteredLogs.map((entry, idx) => (
@@ -1319,7 +1967,7 @@ export function CodePlayground({
                                 ? 'var(--star)'
                                 : entry.kind === 'info'
                                   ? 'var(--accent)'
-                                  : entry.kind === 'table'
+                                  : entry.kind === 'table' || entry.kind === 'repl'
                                     ? 'var(--link)'
                                     : 'var(--fg)'
                         }}
@@ -1331,11 +1979,63 @@ export function CodePlayground({
                 )}
               </div>
 
+              {/* Interactive REPL Command Input */}
+              <form
+                onSubmit={handleReplSubmit}
+                className="flex items-center gap-1.5 border-t border-[var(--border)] bg-[var(--surface-2)]/65 px-2.5 py-1.5"
+              >
+                <span className="mono text-xs font-bold text-[var(--accent)] shrink-0">
+                  {mode === 'py' ? '>>>' : '>'}
+                </span>
+                <input
+                  type="text"
+                  value={replInput}
+                  onChange={(e) => setReplInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowUp' && replHistory.length > 0) {
+                      e.preventDefault();
+                      const next = Math.min(replHistPtr + 1, replHistory.length - 1);
+                      setReplHistPtr(next);
+                      setReplInput(replHistory[next]);
+                    } else if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      const next = replHistPtr - 1;
+                      setReplHistPtr(next);
+                      setReplInput(next >= 0 ? replHistory[next] : '');
+                    }
+                  }}
+                  placeholder={
+                    mode === 'py'
+                      ? 'Python ifadesi çalıştır (örn: sum(range(101)))'
+                      : 'Canlı REPL ifadesi (örn: 2 ** 16 veya document.title)'
+                  }
+                  className="mono flex-1 min-w-0 bg-transparent text-xs text-[var(--fg)] placeholder:text-[var(--muted)]/70 outline-none"
+                />
+                <button
+                  type="submit"
+                  className="btn-spring inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent)] text-[var(--accent-fg)]"
+                  aria-label="REPL ifadesini çalıştır"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </form>
+
               {mode === 'js' && jsRunnerSrc && (
                 <iframe
-                  title="Async JS Sandbox Runner"
+                  ref={jsIframeRef}
+                  title="Async JS/TS Sandbox Runner"
                   sandbox="allow-scripts"
                   srcDoc={jsRunnerSrc}
+                  className="hidden"
+                />
+              )}
+
+              {pyBooted && (
+                <iframe
+                  ref={pyIframeRef}
+                  title="Python 3 Pyodide Sandbox"
+                  sandbox="allow-scripts"
+                  srcDoc={PYODIDE_SANDBOX_HTML}
                   className="hidden"
                 />
               )}

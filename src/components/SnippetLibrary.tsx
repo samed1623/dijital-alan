@@ -107,7 +107,11 @@ export function SnippetLibrary({
   };
 
   const canRunInLab = (lang: string) =>
-    lang === 'JavaScript' || lang === 'HTML/CSS';
+    lang === 'JavaScript' ||
+    lang === 'TypeScript' ||
+    lang === 'Python' ||
+    lang === 'HTML/CSS' ||
+    lang === 'Markdown';
 
   return (
     <div className="space-y-4 animate-spring">
@@ -354,7 +358,15 @@ export function SnippetLibrary({
                             onClick={() => {
                               playTap(640);
                               onRunInLab({
-                                mode: snip.language === 'HTML/CSS' ? 'web' : 'js',
+                                mode:
+                                  snip.language === 'HTML/CSS'
+                                    ? 'web'
+                                    : snip.language === 'Python'
+                                      ? 'py'
+                                      : snip.language === 'Markdown'
+                                        ? 'md'
+                                        : 'js',
+                                tsMode: snip.language === 'TypeScript',
                                 code: snip.code,
                                 title: snip.title
                               });

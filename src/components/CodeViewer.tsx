@@ -58,7 +58,11 @@ export function CodeViewer({
 
   const lines = file.content.split('\n');
   const canRun =
-    file.language === 'JavaScript' || file.language === 'HTML/CSS';
+    file.language === 'JavaScript' ||
+    file.language === 'TypeScript' ||
+    file.language === 'Python' ||
+    file.language === 'HTML/CSS' ||
+    file.language === 'Markdown';
 
   const handleCopy = async () => {
     playTap(600);
@@ -130,7 +134,15 @@ export function CodeViewer({
               onClick={() => {
                 playTap(640);
                 onRunInLab({
-                  mode: file.language === 'HTML/CSS' ? 'web' : 'js',
+                  mode:
+                    file.language === 'HTML/CSS'
+                      ? 'web'
+                      : file.language === 'Python'
+                        ? 'py'
+                        : file.language === 'Markdown'
+                          ? 'md'
+                          : 'js',
+                  tsMode: file.language === 'TypeScript',
                   code: file.content,
                   title: file.path
                 });

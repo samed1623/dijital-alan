@@ -19,10 +19,15 @@ import {
 import {
   RESOURCE_CATEGORY_META,
   type DevResource,
+  type Repo,
   type ResourceCategory
 } from '../types';
 import { playTap } from '../utils/sound';
-import { CodePlayground, type PlaygroundPayload } from './CodePlayground';
+import {
+  CodePlayground,
+  type CommitFromLabPayload,
+  type PlaygroundPayload
+} from './CodePlayground';
 import { CheatSheets } from './CheatSheets';
 import { ApiTester } from './ApiTester';
 import type { CodeShotPayload } from './CodeShotModal';
@@ -39,6 +44,7 @@ export type ToolTab =
 
 interface DevToolsViewProps {
   resources: DevResource[];
+  ownedRepos?: Repo[];
   currentUid: string | null;
   seeding: boolean;
   onOpenNewResource: () => void;
@@ -49,6 +55,7 @@ interface DevToolsViewProps {
   onConsumeRequestedTab?: () => void;
   playgroundPayload?: PlaygroundPayload | null;
   onConsumePlaygroundPayload?: () => void;
+  onCommitToRepo?: (payload: CommitFromLabPayload) => Promise<void>;
   onCodeShot?: (payload: CodeShotPayload) => void;
   onSaveAsSnippet?: (data: {
     title: string;
@@ -101,6 +108,7 @@ function decodeBase64Url(segment: string): string {
 
 export function DevToolsView({
   resources,
+  ownedRepos = [],
   currentUid,
   seeding,
   onOpenNewResource,
@@ -111,6 +119,7 @@ export function DevToolsView({
   onConsumeRequestedTab,
   playgroundPayload,
   onConsumePlaygroundPayload,
+  onCommitToRepo,
   onCodeShot,
   onSaveAsSnippet
 }: DevToolsViewProps) {
@@ -330,6 +339,8 @@ export function DevToolsView({
         <CodePlayground
           incoming={playgroundPayload}
           onConsumeIncoming={onConsumePlaygroundPayload}
+          ownedRepos={ownedRepos}
+          onCommitToRepo={onCommitToRepo}
           onCodeShot={onCodeShot}
           onSaveAsSnippet={onSaveAsSnippet}
           onNotify={onNotify}
