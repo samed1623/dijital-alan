@@ -1,4 +1,4 @@
-const CACHE_NAME = 'samedhub-shell-v13';
+const CACHE_NAME = 'samedhub-shell-v14';
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/icon.svg', '/py-worker.js'];
 
 self.addEventListener('install', (event) => {
@@ -21,9 +21,9 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  // Only cache same-origin static assets; never intercept Firebase/Google/GitHub API calls
+  // Only cache same-origin static assets; never intercept Firebase/Google/GitHub/API calls
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/healthz')) return;
+  if (url.pathname.startsWith('/healthz') || url.pathname.startsWith('/api/')) return;
 
   event.respondWith(
     fetch(req)

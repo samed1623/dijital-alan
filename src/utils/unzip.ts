@@ -207,7 +207,7 @@ async function extractZipEntries(
   }
 
   // Strip a redundant single root folder if every entry shares it (e.g. mybb-theme/theme.xml -> theme.xml)
-  if (results.length > 1) {
+  if (results.length >= 1) {
     const firstParts = results.map((r) => r.rawPath.replace(/\\/g, '/').split('/'));
     const commonRoot = firstParts[0][0];
     if (

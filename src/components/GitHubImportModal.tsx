@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { DownloadCloud, Loader2, X } from 'lucide-react';
 import { detectLanguageFromPath } from '../utils/syntax';
+import { prepareUploadedFiles } from '../utils/unzip';
 import { playTap } from '../utils/sound';
 
 export interface ImportedGitHubRepoPayload {
@@ -11,13 +12,16 @@ export interface ImportedGitHubRepoPayload {
   defaultBranch: string;
   readme: string;
   forkedFrom: string;
-  files: { path: string; content: string; language: string }[];
+  files: { path: string; content: string; language: string; isBinary?: boolean }[];
 }
 
 interface GitHubImportModalProps {
   open: boolean;
   onClose: () => void;
-  onImport: (payload: ImportedGitHubRepoPayload) => Promise<void>;
+  onImport: (
+    payload: ImportedGitHubRepoPayload,
+    onProgress?: (status: string) => void
+  ) => Promise<void>;
 }
 
 const QUICK_REPOS = [
@@ -27,20 +31,18 @@ const QUICK_REPOS = [
   'samed1623/mysite'
 ];
 
-const TEXT_EXTENSIONS = [
-  '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.html', '.css',
-  '.json', '.md', '.kt', '.go', '.rs', '.sh', '.sql', '.yml', '.yaml',
-  '.toml', '.txt', '.java', '.xml', '.gradle'
-];
+const IGNORED_IMPORT_FILES = new Set([
+  'package-lock.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lock',
+  'bun.lockb',
+  'composer.lock'
+]);
 
-function decodeUtf8Base64(b64: string): string {
-  const clean = b64.replace(/\s+/g, '');
-  const bin = atob(clean);
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
-}
-
-function parseRepoSlug(input: string): { owner: string; repo: string } | null {
+function parseRepoSlug(
+  input: string
+): { owner: string; repo: string; branch?: string } | null {
   const trimmed = input
     .trim()
     .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
@@ -52,7 +54,39 @@ function parseRepoSlug(input: string): { owner: string; repo: string } | null {
   if (!/^[a-zA-Z0-9._-]+$/.test(owner) || !/^[a-zA-Z0-9._-]+$/.test(repo)) {
     return null;
   }
-  return { owner, repo };
+  let branch: string | undefined;
+  if (parts.length >= 4 && parts[2] === 'tree') {
+    branch = parts.slice(3).join('/');
+  }
+  return { owner, repo, branch };
+}
+
+function guessPrimaryLanguage(
+  files: { path: string; language: string }[]
+): string {
+  const counts = new Map<string, number>();
+  for (const f of files) {
+    if (
+      f.language === 'Markdown' ||
+      f.language === 'Metin' ||
+      f.language === 'Görsel' ||
+      f.language === 'Font' ||
+      f.language === 'Config' ||
+      f.language === 'JSON'
+    ) {
+      continue;
+    }
+    counts.set(f.language, (counts.get(f.language) || 0) + 1);
+  }
+  let best = 'JavaScript';
+  let bestCount = 0;
+  for (const [lang, count] of counts.entries()) {
+    if (count > bestCount) {
+      best = lang;
+      bestCount = count;
+    }
+  }
+  return best;
 }
 
 export function GitHubImportModal({
@@ -61,6 +95,7 @@ export function GitHubImportModal({
   onImport
 }: GitHubImportModalProps) {
   const [repoInput, setRepoInput] = useState('');
+  const [branchInput, setBranchInput] = useState('');
   const [statusText, setStatusText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -70,123 +105,143 @@ export function GitHubImportModal({
   const runImport = async (rawInput: string) => {
     const parsed = parseRepoSlug(rawInput);
     if (!parsed) {
-      setError('Lütfen "kullanici/repo" veya tam GitHub linki gir (ör: samed1623/yerel-forum).');
+      setError(
+        'Lütfen "kullanici/repo" veya tam GitHub linki gir (ör: samed1623/yerel-forum).'
+      );
       return;
     }
 
+    const explicitBranch = branchInput.trim() || parsed.branch || '';
+
     setError(null);
     setLoading(true);
-    setStatusText(`${parsed.owner}/${parsed.repo} bilgileri çekiliyor...`);
+    setStatusText(`${parsed.owner}/${parsed.repo} arşivi indiriliyor...`);
 
     try {
-      const repoRes = await fetch(
-        `https://api.github.com/repos/${parsed.owner}/${parsed.repo}`,
-        { headers: { Accept: 'application/vnd.github+json' } }
-      );
-      if (!repoRes.ok) {
-        if (repoRes.status === 404) {
-          throw new Error('Repo bulunamadı veya gizli (yalnızca açık GitHub repoları içe aktarılabilir).');
-        }
-        if (repoRes.status === 403) {
-          throw new Error('GitHub API istek limiti doldu, biraz sonra tekrar dene.');
-        }
-        throw new Error(`GitHub API hatası (${repoRes.status}).`);
-      }
-
-      const meta = (await repoRes.json()) as {
-        name: string;
+      // 1) Fetch optional metadata from GitHub API (never blocks import if rate-limited!)
+      let meta: {
+        name?: string;
         description?: string | null;
         language?: string | null;
         topics?: string[];
         default_branch?: string;
-      };
+      } | null = null;
 
-      // Fetch README if available
-      setStatusText('README ve dosyalar indiriliyor...');
-      let readme = `# ${meta.name}\n\n${meta.description || 'GitHub üzerinden içe aktarıldı.'}`;
       try {
-        const readmeRes = await fetch(
-          `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/readme`,
+        const metaRes = await fetch(
+          `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}`,
           { headers: { Accept: 'application/vnd.github+json' } }
         );
-        if (readmeRes.ok) {
-          const rJson = (await readmeRes.json()) as { content?: string };
-          if (rJson.content) {
-            readme = decodeUtf8Base64(rJson.content).slice(0, 11800);
-          }
+        if (metaRes.ok) {
+          meta = await metaRes.json();
         }
       } catch {
-        // Optional README fallback
+        // Ignore API rate limit / offline metadata error; ZIP proxy handles everything!
       }
 
-      // Fetch root contents (up to 8 text code files <= 24KB)
-      const files: { path: string; content: string; language: string }[] = [];
-      try {
-        const contentsRes = await fetch(
-          `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/contents`,
-          { headers: { Accept: 'application/vnd.github+json' } }
-        );
-        if (contentsRes.ok) {
-          const items = (await contentsRes.json()) as Array<{
-            type: string;
-            name: string;
-            path: string;
-            size: number;
-            download_url?: string | null;
-          }>;
-          const candidates = items
-            .filter(
-              (item) =>
-                item.type === 'file' &&
-                item.size > 0 &&
-                item.size <= 24000 &&
-                item.download_url &&
-                /^[a-zA-Z0-9._/-]+$/.test(item.path) &&
-                TEXT_EXTENSIONS.some((ext) =>
-                  item.name.toLowerCase().endsWith(ext)
-                )
-            )
-            .slice(0, 8);
+      const targetBranch = explicitBranch || meta?.default_branch || '';
 
-          for (const f of candidates) {
-            if (!f.download_url) continue;
-            setStatusText(`İndiriliyor: ${f.path}`);
-            const fRes = await fetch(f.download_url);
-            if (!fRes.ok) continue;
-            const text = (await fRes.text()).slice(0, 24800);
-            files.push({
-              path: f.path,
-              content: text,
-              language: detectLanguageFromPath(f.path)
-            });
-          }
+      // 2) Download the ENTIRE repo ZIP via our rate-limit-free server proxy (/api/github-zip)
+      const qs = new URLSearchParams({
+        owner: parsed.owner,
+        repo: parsed.repo
+      });
+      if (targetBranch) qs.set('branch', targetBranch);
+
+      setStatusText(
+        `${parsed.owner}/${parsed.repo} tüm klasör ve dosyaları indiriliyor...`
+      );
+      const zipRes = await fetch(`/api/github-zip?${qs.toString()}`);
+      if (!zipRes.ok) {
+        let errMsg = `GitHub arşivi indirilemedi (${zipRes.status}).`;
+        try {
+          const j = (await zipRes.json()) as { error?: string };
+          if (j.error) errMsg = j.error;
+        } catch {
+          // keep fallback
         }
-      } catch {
-        // Continue with repo metadata + README even if files fetch fails
+        throw new Error(errMsg);
       }
 
-      const safeName = meta.name.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 60);
+      const resolvedBranch =
+        zipRes.headers.get('X-GitHub-Branch') ||
+        targetBranch ||
+        meta?.default_branch ||
+        'main';
+      const zipBuffer = await zipRes.arrayBuffer();
+
+      setStatusText('ZIP arşivi açılıyor ve klasör ağacı hazırlanıyor...');
+      const zipFile = new File([zipBuffer], `${parsed.repo}.zip`, {
+        type: 'application/zip'
+      });
+      const { files: extracted, skipped } = await prepareUploadedFiles([zipFile]);
+
+      const importedFiles = extracted
+        .filter((item) => {
+          const base = (item.path.split('/').pop() || '').toLowerCase();
+          return !IGNORED_IMPORT_FILES.has(base);
+        })
+        .map((item) => ({
+          path: item.path,
+          content: item.content,
+          language: detectLanguageFromPath(item.path),
+          isBinary: item.isBinary
+        }));
+
+      if (importedFiles.length === 0) {
+        const reason = skipped[0]
+          ? `${skipped[0].name}: ${skipped[0].reason}`
+          : 'Repoda içe aktarılacak dosya bulunamadı.';
+        throw new Error(reason);
+      }
+
+      // Extract README.md directly from the repo files if present
+      const readmeEntry = importedFiles.find(
+        (f) => f.path.toLowerCase() === 'readme.md' && !f.isBinary
+      );
+      const safeName = (meta?.name || parsed.repo)
+        .replace(/[^a-zA-Z0-9._-]/g, '-')
+        .slice(0, 60);
+
+      const readme = (
+        readmeEntry?.content ||
+        `# ${safeName}\n\n${meta?.description || `${parsed.owner}/${parsed.repo} reposundan tüm dosyalarıyla içe aktarıldı.`}`
+      ).slice(0, 11800);
+
       const safeTags = Array.from(
         new Set(
-          (meta.topics || [])
+          (meta?.topics || [])
             .map((t) => t.toLowerCase().replace(/[^a-z0-9-]/g, ''))
             .filter((t) => t.length > 0 && t.length <= 24)
         )
       ).slice(0, 6);
 
-      setStatusText('SamedHub hesabına kaydediliyor...');
-      await onImport({
-        name: safeName,
-        description: (meta.description || `${parsed.owner}/${parsed.repo} reposundan içe aktarıldı.`).slice(0, 240),
-        language: (meta.language || (files[0]?.language ?? 'JavaScript')).slice(0, 32),
-        tags: safeTags.length > 0 ? safeTags : ['github'],
-        defaultBranch: (meta.default_branch || 'main').slice(0, 32),
-        readme,
-        forkedFrom: `github:${parsed.owner}/${parsed.repo}`.slice(0, 120),
-        files
-      });
+      const detectedLang = (
+        meta?.language || guessPrimaryLanguage(importedFiles)
+      ).slice(0, 32);
+
+      setStatusText(
+        `${importedFiles.length} dosya SamedHub hesabına kaydediliyor...`
+      );
+      await onImport(
+        {
+          name: safeName,
+          description: (
+            meta?.description ||
+            `${parsed.owner}/${parsed.repo} reposundan içe aktarıldı (${importedFiles.length} dosya).`
+          ).slice(0, 240),
+          language: detectedLang,
+          tags: safeTags.length > 0 ? safeTags : ['github'],
+          defaultBranch: resolvedBranch.slice(0, 32),
+          readme,
+          forkedFrom: `github:${parsed.owner}/${parsed.repo}`.slice(0, 120),
+          files: importedFiles
+        },
+        (progressMsg) => setStatusText(progressMsg)
+      );
 
       setRepoInput('');
+      setBranchInput('');
       setStatusText(null);
       onClose();
     } catch (err: unknown) {
@@ -214,13 +269,16 @@ export function GitHubImportModal({
           e.preventDefault();
           runImport(repoInput);
         }}
-        className="modal-panel w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6 space-y-4"
+        className="modal-panel w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6 space-y-4"
       >
         <div className="mx-auto h-1 w-10 rounded-full bg-[var(--border-strong)] sm:hidden" />
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <DownloadCloud className="h-5 w-5 text-[var(--link)]" />
-            <h2 id="gh-import-title" className="text-base font-semibold text-[var(--fg)]">
+            <h2
+              id="gh-import-title"
+              className="text-base font-semibold text-[var(--fg)]"
+            >
               GitHub’dan Repo İçe Aktar
             </h2>
           </div>
@@ -228,7 +286,7 @@ export function GitHubImportModal({
             type="button"
             disabled={loading}
             onClick={onClose}
-            className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] text-[var(--muted)]"
+            className="btn-spring inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] text-[var(--muted)]"
             aria-label="Kapat"
           >
             <X className="h-4 w-4" />
@@ -236,33 +294,55 @@ export function GitHubImportModal({
         </div>
 
         <p className="text-xs text-[var(--muted)] leading-relaxed m-0">
-          Herhangi bir açık GitHub reposunu yaz; README, etiketler ve kod dosyaları
-          doğrudan SamedHub hesabına aktarılsın.
+          Herhangi bir açık GitHub reposunu yaz; <strong>tüm klasörler, alt dosyalar, PHP/XML/kodlar, görseller ve README</strong> eksiksiz olarak SamedHub’a aktarılır.
         </p>
 
         {error && (
           <div
             role="alert"
-            className="rounded-xl border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3 py-2 text-xs text-[var(--danger)]"
+            className="rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3 py-2 text-xs text-[var(--danger)]"
           >
             {error}
           </div>
         )}
 
-        <div className="space-y-1.5">
-          <label htmlFor="gh-repo-slug" className="block text-xs font-medium text-[var(--muted)]">
-            GitHub Repo veya URL
-          </label>
-          <input
-            id="gh-repo-slug"
-            type="text"
-            required
-            disabled={loading}
-            value={repoInput}
-            onChange={(e) => setRepoInput(e.target.value)}
-            placeholder="samed1623/yerel-forum"
-            className="mono w-full min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-sm text-[var(--fg)] outline-none focus:border-[var(--link)]"
-          />
+        <div className="space-y-2.5">
+          <div className="space-y-1">
+            <label
+              htmlFor="gh-repo-slug"
+              className="block text-xs font-medium text-[var(--muted)]"
+            >
+              GitHub Repo veya URL
+            </label>
+            <input
+              id="gh-repo-slug"
+              type="text"
+              required
+              disabled={loading}
+              value={repoInput}
+              onChange={(e) => setRepoInput(e.target.value)}
+              placeholder="kullanici/repo veya https://github.com/..."
+              className="mono w-full min-h-[40px] rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs sm:text-sm text-[var(--fg)] outline-none focus:border-[var(--link)]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="gh-repo-branch"
+              className="block text-xs font-medium text-[var(--muted)]"
+            >
+              Dal / Branch <span className="opacity-70">(opsiyonel, otomatik algılar)</span>
+            </label>
+            <input
+              id="gh-repo-branch"
+              type="text"
+              disabled={loading}
+              value={branchInput}
+              onChange={(e) => setBranchInput(e.target.value)}
+              placeholder="main / master"
+              className="mono w-full min-h-[36px] rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs text-[var(--fg)] outline-none focus:border-[var(--link)]"
+            />
+          </div>
         </div>
 
         <div className="space-y-1.5">
@@ -279,7 +359,7 @@ export function GitHubImportModal({
                   playTap(560);
                   setRepoInput(slug);
                 }}
-                className="btn-spring mono rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--link)]"
+                className="mono rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--link)] hover:border-[var(--link)]"
               >
                 {slug}
               </button>
@@ -288,7 +368,7 @@ export function GitHubImportModal({
         </div>
 
         {statusText && (
-          <div className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs text-[var(--accent)]">
+          <div className="flex items-center gap-2 rounded-lg border border-[var(--link)]/35 bg-[var(--link)]/10 px-3 py-2 text-xs text-[var(--link)] mono">
             <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
             <span className="truncate">{statusText}</span>
           </div>
@@ -297,7 +377,7 @@ export function GitHubImportModal({
         <button
           type="submit"
           disabled={loading}
-          className="btn-spring inline-flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-fg)] disabled:opacity-60"
+          className="gh-btn-green w-full min-h-[42px] px-4 py-2 text-sm disabled:opacity-60"
         >
           {loading ? (
             <>
@@ -305,7 +385,10 @@ export function GitHubImportModal({
               <span>İçe Aktarılıyor...</span>
             </>
           ) : (
-            <span>Repoyu İçe Aktar</span>
+            <>
+              <DownloadCloud className="h-4 w-4" />
+              <span>Tüm Dosyalarıyla İçe Aktar</span>
+            </>
           )}
         </button>
       </form>

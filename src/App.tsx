@@ -1455,8 +1455,11 @@ export default function App() {
     }
   };
 
-  // Import public GitHub repo
-  const handleImportGitHubRepo = async (payload: ImportedGitHubRepoPayload) => {
+  // Import public GitHub repo (all folders, files, binary assets & README)
+  const handleImportGitHubRepo = async (
+    payload: ImportedGitHubRepoPayload,
+    onProgress?: (status: string) => void
+  ) => {
     const activeUser = await ensureSignedIn();
     if (!activeUser) return;
 
@@ -1464,6 +1467,7 @@ export default function App() {
     const ownerName = getDisplayHandle(activeUser);
 
     try {
+      onProgress?.(`Repo oluşturuluyor: ${payload.name}...`);
       const repoRef = await addDoc(collection(db, 'repos'), {
         name: payload.name,
         description: payload.description,
@@ -1481,23 +1485,32 @@ export default function App() {
         updatedAt: now
       });
 
+      const fileCommitMsg = `GitHub’dan içe aktarıldı (${payload.forkedFrom})`.slice(0, 140);
       let totalAddedLines = 0;
-      for (const f of payload.files) {
-        totalAddedLines += f.content.split('\n').length;
+      for (let i = 0; i < payload.files.length; i++) {
+        const f = payload.files[i];
+        onProgress?.(`Kaydediliyor (${i + 1}/${payload.files.length}): ${f.path}`);
+        totalAddedLines += f.isBinary
+          ? 1
+          : Math.min(2000, f.content.split('\n').length);
         await addDoc(collection(db, 'files'), {
           repoId: repoRef.id,
           ownerId: activeUser.uid,
           repoIsPublic: true,
           path: f.path,
           content: f.content,
-          language: f.language,
-          commitMessage: `GitHub’dan içe aktarıldı (${payload.forkedFrom})`,
+          language: f.language.slice(0, 32),
+          commitMessage: fileCommitMsg,
           updatedAt: now
         });
       }
 
       const summaryPatch = payload.files
-        .map((f) => `+ ${f.path} (${f.content.split('\n').length} satır)`)
+        .map((f) =>
+          f.isBinary
+            ? `+ ${f.path} (ikili/görsel)`
+            : `+ ${f.path} (${f.content.split('\n').length} satır)`
+        )
         .join('\n')
         .slice(0, 7600);
 
@@ -1507,9 +1520,9 @@ export default function App() {
         authorName: ownerName,
         repoIsPublic: true,
         sha: generateShortSha(),
-        message: `GitHub’dan içe aktarıldı: ${payload.forkedFrom}`,
+        message: `GitHub’dan içe aktarıldı: ${payload.forkedFrom} (${payload.files.length} dosya)`.slice(0, 155),
         filePath: payload.files[0]?.path || 'README.md',
-        additions: Math.max(1, totalAddedLines),
+        additions: Math.min(100000, Math.max(1, totalAddedLines)),
         deletions: 0,
         diffPatch: summaryPatch || `+ README.md`,
         createdAt: now
