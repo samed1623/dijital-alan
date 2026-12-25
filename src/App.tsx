@@ -2276,6 +2276,17 @@ export default function App() {
             onConsumeRequestedTab={() => setRequestedToolTab(null)}
             playgroundPayload={playgroundPayload}
             onConsumePlaygroundPayload={() => setPlaygroundPayload(null)}
+            onCodeShot={setCodeShotPayload}
+            onSaveAsSnippet={async (data) => {
+              await handleCreateSnippet({
+                title: data.title.slice(0, 90),
+                description: 'Kod Lab Pro üzerinden kaydedildi.',
+                code: data.code.slice(0, 14800),
+                language: data.language,
+                category: data.language === 'HTML/CSS' ? 'css' : 'hook',
+                isPublic: true
+              });
+            }}
           />
         )}
 

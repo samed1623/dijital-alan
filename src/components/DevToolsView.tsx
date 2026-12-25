@@ -25,6 +25,7 @@ import { playTap } from '../utils/sound';
 import { CodePlayground, type PlaygroundPayload } from './CodePlayground';
 import { CheatSheets } from './CheatSheets';
 import { ApiTester } from './ApiTester';
+import type { CodeShotPayload } from './CodeShotModal';
 
 export type ToolTab =
   | 'playground'
@@ -48,6 +49,12 @@ interface DevToolsViewProps {
   onConsumeRequestedTab?: () => void;
   playgroundPayload?: PlaygroundPayload | null;
   onConsumePlaygroundPayload?: () => void;
+  onCodeShot?: (payload: CodeShotPayload) => void;
+  onSaveAsSnippet?: (data: {
+    title: string;
+    code: string;
+    language: string;
+  }) => Promise<void>;
 }
 
 const REGEX_PRESETS = [
@@ -103,7 +110,9 @@ export function DevToolsView({
   requestedTab,
   onConsumeRequestedTab,
   playgroundPayload,
-  onConsumePlaygroundPayload
+  onConsumePlaygroundPayload,
+  onCodeShot,
+  onSaveAsSnippet
 }: DevToolsViewProps) {
   const [tab, setTab] = useState<ToolTab>('playground');
 
@@ -321,6 +330,8 @@ export function DevToolsView({
         <CodePlayground
           incoming={playgroundPayload}
           onConsumeIncoming={onConsumePlaygroundPayload}
+          onCodeShot={onCodeShot}
+          onSaveAsSnippet={onSaveAsSnippet}
           onNotify={onNotify}
         />
       )}
