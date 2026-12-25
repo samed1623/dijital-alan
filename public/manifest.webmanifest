@@ -1,0 +1,19 @@
+{
+  "name": "SamedHub — Yazılımcı Kütüphanesi",
+  "short_name": "SamedHub",
+  "description": "Mobilden yönetilebilen kişisel GitHub klonu, snippet kütüphanesi, Kod Lab ve geliştirici araçları.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0D1117",
+  "theme_color": "#0D1117",
+  "orientation": "portrait-primary",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

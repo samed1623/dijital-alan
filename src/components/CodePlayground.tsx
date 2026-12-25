@@ -2,16 +2,21 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
+  Download,
+  Eye,
+  FileText,
+  Maximize2,
+  Minimize2,
   Play,
   RotateCcw,
   Terminal,
-  Trash2,
-  Eye
+  Trash2
 } from 'lucide-react';
 import { playCommitSuccess, playTap } from '../utils/sound';
+import { MarkdownView } from './MarkdownView';
 
 export interface PlaygroundPayload {
-  mode: 'web' | 'js';
+  mode: 'web' | 'js' | 'md';
   code: string;
   title?: string;
 }
@@ -122,6 +127,17 @@ console.log("En popüler:", repolar.sort((a, b) => b.yildiz - a.yildiz)[0].ad);`
   }
 ];
 
+const MD_TEMPLATES: { name: string; code: string }[] = [
+  {
+    name: 'README Şablonu',
+    code: `# Proje Adı\n\nKısa ve net proje açıklaması.\n\n## Özellikler\n- Mobil öncelikli arayüz\n- Hızlı kurulum ve sıfır bağımlılık\n\n## Kurulum\n\`\`\`bash\nbun install\nbun run dev\n\`\`\``
+  },
+  {
+    name: 'Sürüm Notu',
+    code: `# v5.0.0 — Mega Güncelleme\n\n## Yenilikler\n- Pull Request ve tek tıkla Merge\n- Carbon tarzı PNG Kod Kartı\n- Mini Postman API test aracı\n\n> Detaylar için **SamedHub** dokümanına göz at.`
+  }
+];
+
 function buildJsRunnerHtml(code: string, runId: string): string {
   const safeCode = JSON.stringify(code);
   const safeId = JSON.stringify(runId);
@@ -152,10 +168,12 @@ export function CodePlayground({
   onConsumeIncoming,
   onNotify
 }: CodePlaygroundProps) {
-  const [mode, setMode] = useState<'web' | 'js'>('js');
+  const [mode, setMode] = useState<'web' | 'js' | 'md'>('js');
   const [webCode, setWebCode] = useState(WEB_TEMPLATES[0].code);
   const [jsCode, setJsCode] = useState(JS_TEMPLATES[0].code);
+  const [mdCode, setMdCode] = useState(MD_TEMPLATES[0].code);
   const [webPreviewSrc, setWebPreviewSrc] = useState(WEB_TEMPLATES[0].code);
+  const [expandedWeb, setExpandedWeb] = useState(false);
   const [jsRunnerSrc, setJsRunnerSrc] = useState('');
   const [logs, setLogs] = useState<ConsoleEntry[]>([]);
   const [copied, setCopied] = useState(false);
@@ -168,6 +186,8 @@ export function CodePlayground({
     if (incoming.mode === 'web') {
       setWebCode(incoming.code);
       setWebPreviewSrc(incoming.code);
+    } else if (incoming.mode === 'md') {
+      setMdCode(incoming.code);
     } else {
       setJsCode(incoming.code);
       runJsCode(incoming.code);
@@ -208,14 +228,21 @@ export function CodePlayground({
     if (mode === 'web') {
       setWebPreviewSrc(webCode);
       onNotify('Web önizleme güncellendi');
+    } else if (mode === 'md') {
+      onNotify('Markdown canlı önizleme güncel');
     } else {
       runJsCode(jsCode);
     }
   };
 
-  const activeCode = mode === 'web' ? webCode : jsCode;
+  const activeCode = mode === 'web' ? webCode : mode === 'md' ? mdCode : jsCode;
   const templates = useMemo(
-    () => (mode === 'web' ? WEB_TEMPLATES : JS_TEMPLATES),
+    () =>
+      mode === 'web'
+        ? WEB_TEMPLATES
+        : mode === 'md'
+          ? MD_TEMPLATES
+          : JS_TEMPLATES,
     [mode]
   );
 
@@ -231,6 +258,21 @@ export function CodePlayground({
     }
   };
 
+  const handleDownloadCode = () => {
+    playTap(580);
+    const ext = mode === 'web' ? 'html' : mode === 'md' ? 'md' : 'js';
+    const blob = new Blob([activeCode], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `samedhub-lab.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    onNotify(`samedhub-lab.${ext} indirildi`);
+  };
+
   return (
     <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 space-y-3.5 animate-spring">
       {/* Mode Switch + Actions */}
@@ -242,14 +284,14 @@ export function CodePlayground({
               playTap(520);
               setMode('js');
             }}
-            className="btn-spring inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold"
+            className="btn-spring inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold"
             style={{
               backgroundColor: mode === 'js' ? 'var(--surface-2)' : 'transparent',
               color: mode === 'js' ? 'var(--fg)' : 'var(--muted)'
             }}
           >
             <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>JS Konsol</span>
+            <span>JS</span>
           </button>
           <button
             type="button"
@@ -257,18 +299,42 @@ export function CodePlayground({
               playTap(540);
               setMode('web');
             }}
-            className="btn-spring inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold"
+            className="btn-spring inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold"
             style={{
               backgroundColor: mode === 'web' ? 'var(--surface-2)' : 'transparent',
               color: mode === 'web' ? 'var(--fg)' : 'var(--muted)'
             }}
           >
             <Eye className="h-3.5 w-3.5 text-[var(--link)]" />
-            <span>HTML/CSS Canlı</span>
+            <span>HTML/CSS</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              playTap(560);
+              setMode('md');
+            }}
+            className="btn-spring inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold"
+            style={{
+              backgroundColor: mode === 'md' ? 'var(--surface-2)' : 'transparent',
+              color: mode === 'md' ? 'var(--fg)' : 'var(--muted)'
+            }}
+          >
+            <FileText className="h-3.5 w-3.5 text-[var(--star)]" />
+            <span>Markdown</span>
           </button>
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleDownloadCode}
+            className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)]"
+            aria-label="Dosya indir"
+            title="Dosya olarak indir"
+          >
+            <Download className="h-3.5 w-3.5" />
+          </button>
           <button
             type="button"
             onClick={handleCopy}
@@ -281,14 +347,16 @@ export function CodePlayground({
               <Copy className="h-3.5 w-3.5" />
             )}
           </button>
-          <button
-            type="button"
-            onClick={handleRun}
-            className="btn-spring inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)]"
-          >
-            <Play className="h-3.5 w-3.5" fill="currentColor" />
-            <span>Çalıştır</span>
-          </button>
+          {mode !== 'md' && (
+            <button
+              type="button"
+              onClick={handleRun}
+              className="btn-spring inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)]"
+            >
+              <Play className="h-3.5 w-3.5" fill="currentColor" />
+              <span>Çalıştır</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -304,6 +372,8 @@ export function CodePlayground({
               if (mode === 'web') {
                 setWebCode(tpl.code);
                 setWebPreviewSrc(tpl.code);
+              } else if (mode === 'md') {
+                setMdCode(tpl.code);
               } else {
                 setJsCode(tpl.code);
                 runJsCode(tpl.code);
@@ -319,6 +389,7 @@ export function CodePlayground({
           onClick={() => {
             playTap(420);
             if (mode === 'web') setWebCode(WEB_TEMPLATES[0].code);
+            else if (mode === 'md') setMdCode(MD_TEMPLATES[0].code);
             else setJsCode(JS_TEMPLATES[0].code);
           }}
           className="btn-spring inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-xs text-[var(--muted)]"
@@ -332,9 +403,11 @@ export function CodePlayground({
       <textarea
         rows={mode === 'web' ? 10 : 8}
         value={activeCode}
-        onChange={(e) =>
-          mode === 'web' ? setWebCode(e.target.value) : setJsCode(e.target.value)
-        }
+        onChange={(e) => {
+          if (mode === 'web') setWebCode(e.target.value);
+          else if (mode === 'md') setMdCode(e.target.value);
+          else setJsCode(e.target.value);
+        }}
         spellCheck={false}
         className="mono w-full rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3.5 text-xs leading-relaxed text-[var(--fg)] outline-none focus:border-[var(--accent)]"
       />
@@ -344,14 +417,41 @@ export function CodePlayground({
         <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg)]">
           <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-[11px] text-[var(--muted)]">
             <span>İzole Canlı Önizleme</span>
-            <span className="mono text-[var(--accent)]">sandbox</span>
+            <div className="flex items-center gap-2">
+              <span className="mono text-[var(--accent)]">sandbox</span>
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(520);
+                  setExpandedWeb((v) => !v);
+                }}
+                className="inline-flex items-center gap-1 text-[var(--fg)]"
+                aria-label="Önizleme boyutunu değiştir"
+              >
+                {expandedWeb ? (
+                  <Minimize2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
           </div>
           <iframe
             title="Canlı HTML Önizleme"
             sandbox="allow-scripts"
             srcDoc={webPreviewSrc}
-            className="h-60 w-full border-0 bg-[#0d1117]"
+            className={`w-full border-0 bg-[#0d1117] transition-all ${expandedWeb ? 'h-[420px]' : 'h-60'}`}
           />
+        </div>
+      ) : mode === 'md' ? (
+        <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg)]">
+          <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-[11px] text-[var(--muted)]">
+            <span>Canlı Markdown Önizleme</span>
+            <span className="mono text-[var(--star)]">README.md</span>
+          </div>
+          <div className="p-4">
+            <MarkdownView content={mdCode} />
+          </div>
         </div>
       ) : (
         <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg)]">

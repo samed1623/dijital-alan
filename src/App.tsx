@@ -22,11 +22,13 @@ import {
   Download,
   DownloadCloud,
   ExternalLink,
-  FileCode2,
+  FolderArchive,
   FolderGit2,
   GitBranch,
   GitCommitHorizontal,
   GitFork,
+  GitMerge,
+  GitPullRequest,
   Globe,
   Lock,
   LogIn,
@@ -34,19 +36,23 @@ import {
   MapPin,
   MessageSquare,
   Moon,
+  Palette,
   Pin,
   Plus,
   Search,
   Send,
+  Smartphone,
   Sparkles,
   Star,
   Sun,
   Tag,
   Trash2,
+  Upload,
   UserRound,
   Volume2,
   VolumeX,
-  Wrench
+  Wrench,
+  XCircle
 } from 'lucide-react';
 import {
   auth,
@@ -61,12 +67,14 @@ import {
 import {
   ISSUE_LABEL_META,
   LANGUAGE_COLORS,
+  type AccentTheme,
   type CommitEntry,
   type DeveloperProfile,
   type DevResource,
   type IssueComment,
   type IssueItem,
   type IssueLabel,
+  type PullRequestItem,
   type ReleaseItem,
   type Repo,
   type RepoFile,
@@ -78,6 +86,7 @@ import {
 } from './types';
 import {
   computeLineDiff,
+  detectLanguageFromPath,
   formatRelativeTimeTr,
   generateShortSha
 } from './utils/syntax';
@@ -88,6 +97,7 @@ import {
   playTap,
   setSoundEnabled
 } from './utils/sound';
+import { downloadRepoAsZip } from './utils/zip';
 import { HeroWave } from './components/HeroWave';
 import { ContributionGraph } from './components/ContributionGraph';
 import { CodeViewer } from './components/CodeViewer';
@@ -104,6 +114,11 @@ import {
 import { ProfileModal } from './components/ProfileModal';
 import { CreateReleaseModal } from './components/ReleaseModal';
 import { CommitDiffView } from './components/CommitDiffView';
+import { PullRequestModal } from './components/PullRequestModal';
+import { FileTreeView } from './components/FileTreeView';
+import { CodeShotModal, type CodeShotPayload } from './components/CodeShotModal';
+import { ActivityFeed } from './components/ActivityFeed';
+import { ReadmeEditor } from './components/ReadmeEditor';
 import {
   CreateFileModal,
   CreateIssueModal,
@@ -112,13 +127,38 @@ import {
   CreateSnippetModal
 } from './components/Modals';
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+const ACCENT_CYCLE: { id: AccentTheme; label: string; dot: string }[] = [
+  { id: 'emerald', label: 'Zümrüt', dot: '#3FB950' },
+  { id: 'ocean', label: 'Okyanus', dot: '#388BFD' },
+  { id: 'amber', label: 'Kehribar', dot: '#E3B341' },
+  { id: 'coral', label: 'Mercan', dot: '#F18E33' }
+];
+
 type MainSection = 'repos' | 'snippets' | 'tools';
 type HomeFilter = 'all' | 'mine' | 'starred';
-type RepoTab = 'code' | 'commits' | 'issues' | 'releases' | 'readme';
+type RepoTab = 'code' | 'commits' | 'prs' | 'issues' | 'releases' | 'readme';
 
 export default function App() {
   const [section, setSection] = useState<MainSection>('repos');
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [accent, setAccent] = useState<AccentTheme>(() => {
+    try {
+      const saved = localStorage.getItem('samedhub-accent') as AccentTheme | null;
+      if (saved && ['emerald', 'ocean', 'amber', 'coral'].includes(saved)) {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return 'emerald';
+  });
+  const [installPrompt, setInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
   const [soundOn, setSoundOn] = useState<boolean>(isSoundEnabled());
   const [user, setUser] = useState<User | null>(null);
   const [authNotice, setAuthNotice] = useState<{
@@ -150,10 +190,13 @@ export default function App() {
   const [repoFiles, setRepoFiles] = useState<RepoFile[]>([]);
   const [repoIssues, setRepoIssues] = useState<IssueItem[]>([]);
   const [repoComments, setRepoComments] = useState<IssueComment[]>([]);
+  const [repoPullRequests, setRepoPullRequests] = useState<PullRequestItem[]>([]);
   const [repoReleases, setRepoReleases] = useState<ReleaseItem[]>([]);
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const [issueFilter, setIssueFilter] = useState<'open' | 'closed'>('open');
+  const [prFilter, setPrFilter] = useState<'open' | 'merged' | 'closed'>('open');
   const [expandedCommitId, setExpandedCommitId] = useState<string | null>(null);
+  const [expandedPrId, setExpandedPrId] = useState<string | null>(null);
   const [expandedIssueId, setExpandedIssueId] = useState<string | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
 
@@ -168,14 +211,17 @@ export default function App() {
   const [showGitHubImport, setShowGitHubImport] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showNewFile, setShowNewFile] = useState(false);
+  const [showNewPr, setShowNewPr] = useState(false);
   const [showNewIssue, setShowNewIssue] = useState(false);
   const [showNewRelease, setShowNewRelease] = useState(false);
   const [showNewSnippet, setShowNewSnippet] = useState(false);
   const [showNewResource, setShowNewResource] = useState(false);
+  const [codeShotPayload, setCodeShotPayload] = useState<CodeShotPayload | null>(null);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [mergingPrId, setMergingPrId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [forking, setForking] = useState(false);
   const [editingReadme, setEditingReadme] = useState(false);
-  const [readmeDraft, setReadmeDraft] = useState('');
   const [poppedStarRepo, setPoppedStarRepo] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -192,6 +238,7 @@ export default function App() {
   };
 
   const toastTimerRef = useRef<number | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const tabBarRef = useRef<HTMLDivElement | null>(null);
   const tabIndicatorRef = useRef<HTMLDivElement | null>(null);
   const bottomNavRef = useRef<HTMLDivElement | null>(null);
@@ -206,6 +253,28 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (accent === 'emerald') {
+      document.documentElement.removeAttribute('data-accent');
+    } else {
+      document.documentElement.setAttribute('data-accent', accent);
+    }
+    try {
+      localStorage.setItem('samedhub-accent', accent);
+    } catch {
+      // ignore
+    }
+  }, [accent]);
+
+  useEffect(() => {
+    const onPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+  }, []);
 
   useEffect(() => {
     if (isEmbeddedContext()) {
@@ -483,15 +552,17 @@ export default function App() {
     [allRepos, selectedRepoId]
   );
 
-  // Selected repo files, issues, comments & releases listeners
+  // Selected repo files, issues, comments, pull requests & releases listeners
   useEffect(() => {
     if (!selectedRepo) {
       setRepoFiles([]);
       setRepoIssues([]);
       setRepoComments([]);
+      setRepoPullRequests([]);
       setRepoReleases([]);
       setSelectedFileId(null);
       setExpandedCommitId(null);
+      setExpandedPrId(null);
       setExpandedIssueId(null);
       return;
     }
@@ -534,6 +605,20 @@ export default function App() {
       : isOwner && user
         ? query(
             collection(db, 'issue_comments'),
+            where('repoId', '==', selectedRepo.id),
+            where('repoOwnerId', '==', user.uid)
+          )
+        : null;
+
+    const prsQuery = selectedRepo.isPublic
+      ? query(
+          collection(db, 'pull_requests'),
+          where('repoId', '==', selectedRepo.id),
+          where('repoIsPublic', '==', true)
+        )
+      : isOwner && user
+        ? query(
+            collection(db, 'pull_requests'),
             where('repoId', '==', selectedRepo.id),
             where('repoOwnerId', '==', user.uid)
           )
@@ -602,6 +687,24 @@ export default function App() {
       );
     }
 
+    if (prsQuery) {
+      unsubs.push(
+        onSnapshot(
+          prsQuery,
+          (snap) => {
+            const list = snap.docs
+              .map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<PullRequestItem, 'id'>)
+              }))
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+            setRepoPullRequests(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'pull_requests')
+        )
+      );
+    }
+
     if (releasesQuery) {
       unsubs.push(
         onSnapshot(
@@ -636,7 +739,14 @@ export default function App() {
     const btnRect = activeBtn.getBoundingClientRect();
     indicator.style.width = `${btnRect.width}px`;
     indicator.style.transform = `translateX(${btnRect.left - barRect.left - 4}px)`;
-  }, [repoTab, selectedRepo, repoFiles.length, repoIssues.length]);
+  }, [
+    repoTab,
+    selectedRepo,
+    repoFiles.length,
+    repoIssues.length,
+    repoPullRequests.length,
+    repoReleases.length
+  ]);
 
   // Sliding indicator (Bottom Navigation)
   useEffect(() => {
@@ -1557,12 +1667,267 @@ export default function App() {
     }
   };
 
-  const handleSaveReadme = async () => {
-    if (!selectedRepo || !user || user.uid !== selectedRepo.ownerId) return;
+  // Pull Request handlers
+  const handleCreatePullRequest = async (data: {
+    title: string;
+    description: string;
+    sourceBranch: string;
+    targetBranch: string;
+    filePath: string;
+    proposedContent: string;
+    diffPatch: string;
+    additions: number;
+    deletions: number;
+  }) => {
+    if (!selectedRepo) return;
+    const activeUser = await ensureSignedIn();
+    if (!activeUser) return;
+
     const now = new Date().toISOString();
     try {
+      await addDoc(collection(db, 'pull_requests'), {
+        repoId: selectedRepo.id,
+        repoOwnerId: selectedRepo.ownerId,
+        ownerId: activeUser.uid,
+        authorName: getDisplayHandle(activeUser),
+        repoIsPublic: selectedRepo.isPublic,
+        title: data.title,
+        description: data.description,
+        sourceBranch: data.sourceBranch,
+        targetBranch: data.targetBranch,
+        filePath: data.filePath,
+        proposedContent: data.proposedContent,
+        diffPatch: data.diffPatch,
+        additions: data.additions,
+        deletions: data.deletions,
+        status: 'open',
+        createdAt: now,
+        mergedAt: ''
+      });
+      playCommitSuccess();
+      setPrFilter('open');
+      notify('Pull Request açıldı!');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'pull_requests');
+      setErrorBanner('Pull Request açılamadı.');
+      throw err;
+    }
+  };
+
+  const handleMergePullRequest = async (pr: PullRequestItem) => {
+    if (!selectedRepo) return;
+    const activeUser = await ensureSignedIn();
+    if (!activeUser || activeUser.uid !== selectedRepo.ownerId) {
+      notify('Sadece repo sahibi Merge yapabilir');
+      return;
+    }
+    if (pr.status !== 'open' || mergingPrId) return;
+
+    setMergingPrId(pr.id);
+    const now = new Date().toISOString();
+    const mergeMsg = `Merge PR (${pr.sourceBranch}): ${pr.title}`.slice(0, 140);
+
+    try {
+      const existingFile = repoFiles.find((f) => f.path === pr.filePath);
+      if (existingFile) {
+        await updateDoc(doc(db, 'files', existingFile.id), {
+          content: pr.proposedContent,
+          commitMessage: mergeMsg,
+          updatedAt: now
+        });
+      } else {
+        await addDoc(collection(db, 'files'), {
+          repoId: selectedRepo.id,
+          ownerId: activeUser.uid,
+          repoIsPublic: selectedRepo.isPublic,
+          path: pr.filePath,
+          content: pr.proposedContent,
+          language: detectLanguageFromPath(pr.filePath),
+          commitMessage: mergeMsg,
+          updatedAt: now
+        });
+      }
+
+      await addDoc(collection(db, 'commits'), {
+        repoId: selectedRepo.id,
+        ownerId: activeUser.uid,
+        authorName: getDisplayHandle(activeUser),
+        repoIsPublic: selectedRepo.isPublic,
+        sha: generateShortSha(),
+        message: mergeMsg,
+        filePath: pr.filePath,
+        additions: pr.additions,
+        deletions: pr.deletions,
+        diffPatch: pr.diffPatch,
+        createdAt: now
+      });
+
+      await updateDoc(doc(db, 'pull_requests', pr.id), {
+        status: 'merged',
+        mergedAt: now
+      });
+
+      await updateDoc(doc(db, 'repos', selectedRepo.id), { updatedAt: now });
+      playCommitSuccess();
+      setPrFilter('merged');
+      notify(`PR #${pr.sourceBranch} birleştirildi!`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `pull_requests/${pr.id}`);
+      setErrorBanner('Pull Request birleştirilemedi.');
+    } finally {
+      setMergingPrId(null);
+    }
+  };
+
+  const handleClosePullRequest = async (pr: PullRequestItem) => {
+    const activeUser = await ensureSignedIn();
+    if (!activeUser) return;
+    if (
+      activeUser.uid !== pr.ownerId &&
+      activeUser.uid !== pr.repoOwnerId
+    ) {
+      notify('Sadece PR veya repo sahibi kapatabilir');
+      return;
+    }
+    const nextStatus = pr.status === 'closed' ? 'open' : 'closed';
+    playTap(nextStatus === 'closed' ? 420 : 580);
+    try {
+      await updateDoc(doc(db, 'pull_requests', pr.id), {
+        status: nextStatus,
+        mergedAt: ''
+      });
+      notify(nextStatus === 'closed' ? 'PR kapatıldı' : 'PR yeniden açıldı');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `pull_requests/${pr.id}`);
+      setErrorBanner('PR durumu güncellenemedi.');
+    }
+  };
+
+  const handleDeletePullRequest = async (pr: PullRequestItem) => {
+    if (!user) return;
+    if (user.uid !== pr.ownerId && user.uid !== pr.repoOwnerId) return;
+    try {
+      await deleteDoc(doc(db, 'pull_requests', pr.id));
+      notify('Pull Request silindi');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `pull_requests/${pr.id}`);
+      setErrorBanner('PR silinemedi.');
+    }
+  };
+
+  // Upload local files from mobile/desktop directly into selected repo
+  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0 || !selectedRepo) return;
+    const activeUser = await ensureSignedIn();
+    if (!activeUser || activeUser.uid !== selectedRepo.ownerId) {
+      notify('Sadece repo sahibi dosya yükleyebilir');
+      e.target.value = '';
+      return;
+    }
+
+    setUploadingFiles(true);
+    let uploadedCount = 0;
+    const now = new Date().toISOString();
+
+    try {
+      const items = Array.from(fileList).slice(0, 6);
+      for (const f of items) {
+        if (f.size > 24000) {
+          notify(`${f.name} 24KB sınırını aştı, atlandı`);
+          continue;
+        }
+        const safeName =
+          f.name
+            .replace(/[^a-zA-Z0-9._-]/g, '-')
+            .replace(/^-+/, '')
+            .slice(0, 100) || `dosya-${Date.now()}.txt`;
+        const content = (await f.text()).slice(0, 24500);
+        const lang = detectLanguageFromPath(safeName);
+        const existing = repoFiles.find((rf) => rf.path === safeName);
+        const diff = computeLineDiff(existing?.content || '', content);
+        const msg = existing
+          ? `${safeName} cihazdan güncellendi`
+          : `${safeName} cihazdan yüklendi`;
+
+        if (existing) {
+          await updateDoc(doc(db, 'files', existing.id), {
+            content,
+            commitMessage: msg,
+            updatedAt: now
+          });
+        } else {
+          await addDoc(collection(db, 'files'), {
+            repoId: selectedRepo.id,
+            ownerId: activeUser.uid,
+            repoIsPublic: selectedRepo.isPublic,
+            path: safeName,
+            content,
+            language: lang,
+            commitMessage: msg,
+            updatedAt: now
+          });
+        }
+
+        await addDoc(collection(db, 'commits'), {
+          repoId: selectedRepo.id,
+          ownerId: activeUser.uid,
+          authorName: getDisplayHandle(activeUser),
+          repoIsPublic: selectedRepo.isPublic,
+          sha: generateShortSha(),
+          message: msg,
+          filePath: safeName,
+          additions: diff.additions,
+          deletions: diff.deletions,
+          diffPatch: diff.patch,
+          createdAt: now
+        });
+        uploadedCount++;
+      }
+
+      if (uploadedCount > 0) {
+        await updateDoc(doc(db, 'repos', selectedRepo.id), { updatedAt: now });
+        playCommitSuccess();
+        notify(`${uploadedCount} dosya repoya yüklendi!`);
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'files');
+      setErrorBanner('Dosya yükleme sırasında hata oluştu.');
+    } finally {
+      setUploadingFiles(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleCycleAccent = () => {
+    const idx = ACCENT_CYCLE.findIndex((a) => a.id === accent);
+    const next = ACCENT_CYCLE[(idx + 1) % ACCENT_CYCLE.length];
+    playTap(600);
+    setAccent(next.id);
+    notify(`Renk teması: ${next.label}`);
+  };
+
+  const handleInstallPwa = async () => {
+    playTap(620);
+    if (installPrompt) {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        notify('SamedHub ana ekrana kuruluyor!');
+      }
+      setInstallPrompt(null);
+      return;
+    }
+    notify('Tarayıcı menüsünden "Ana Ekrana Ekle" diyerek uygulama gibi kurabilirsin');
+  };
+
+  const handleSaveReadme = async (nextReadme: string) => {
+    if (!selectedRepo || !user || user.uid !== selectedRepo.ownerId) return;
+    const now = new Date().toISOString();
+    const diff = computeLineDiff(selectedRepo.readme, nextReadme);
+    try {
       await updateDoc(doc(db, 'repos', selectedRepo.id), {
-        readme: readmeDraft,
+        readme: nextReadme,
         updatedAt: now
       });
       await addDoc(collection(db, 'commits'), {
@@ -1573,8 +1938,9 @@ export default function App() {
         sha: generateShortSha(),
         message: 'README.md güncellendi',
         filePath: 'README.md',
-        additions: Math.max(1, readmeDraft.split('\n').length),
-        deletions: 0,
+        additions: diff.additions,
+        deletions: diff.deletions,
+        diffPatch: diff.patch,
         createdAt: now
       });
       setEditingReadme(false);
@@ -1744,6 +2110,26 @@ export default function App() {
 
             <button
               type="button"
+              onClick={handleCycleAccent}
+              className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--accent)]"
+              aria-label="Vurgu rengini değiştir"
+              title="Renk Teması (Zümrüt / Okyanus / Kehribar / Mercan)"
+            >
+              <Palette className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleInstallPwa}
+              className="btn-spring hidden xs:inline-flex sm:inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--link)]"
+              aria-label="Uygulamayı telefona kur"
+              title="Ana Ekrana Uygulama Gibi Kur (PWA)"
+            >
+              <Smartphone className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 const next = !soundOn;
                 setSoundOn(next);
@@ -1868,6 +2254,7 @@ export default function App() {
             onDelete={handleDeleteSnippet}
             onSeedLibrary={handleSeedLibrary}
             onRunInLab={openInPlayground}
+            onCodeShot={setCodeShotPayload}
             onNotify={notify}
           />
         )}
@@ -2092,6 +2479,16 @@ export default function App() {
               )}
 
             <ContributionGraph timestamps={contributionTimestamps} />
+
+            <ActivityFeed
+              repos={allRepos}
+              commits={allCommits}
+              onOpenRepo={(repoId, tab) => {
+                setSelectedRepoId(repoId);
+                setRepoTab(tab || 'code');
+                setSelectedFileId(null);
+              }}
+            />
 
             {/* Search & Filter Controls */}
             <section className="space-y-3">
@@ -2378,6 +2775,21 @@ export default function App() {
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
+                    onClick={() => {
+                      playCommitSuccess();
+                      downloadRepoAsZip(selectedRepo.name, selectedRepo.readme, repoFiles);
+                      notify(`${selectedRepo.name}.zip indirildi!`);
+                    }}
+                    className="btn-spring inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--fg)]"
+                    aria-label="Repoyu ZIP olarak indir"
+                    title="Tüm repoyu ZIP olarak indir"
+                  >
+                    <FolderArchive className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    <span className="hidden sm:inline">ZIP</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handleExportRepo(selectedRepo)}
                     className="btn-spring inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)]"
                     aria-label="Repoyu JSON olarak indir"
@@ -2475,7 +2887,7 @@ export default function App() {
             {/* Sliding-Pill Repo Tabs */}
             <div
               ref={tabBarRef}
-              className="relative flex items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1 text-xs"
+              className="relative flex items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1 text-xs overflow-x-auto"
             >
               <div
                 ref={tabIndicatorRef}
@@ -2486,6 +2898,7 @@ export default function App() {
                 [
                   ['code', 'Kod', Code2, repoFiles.length],
                   ['commits', 'Commit', GitCommitHorizontal, selectedRepoCommits.length],
+                  ['prs', 'PR', GitPullRequest, repoPullRequests.filter((p) => p.status === 'open').length],
                   ['issues', 'Issue', CircleDot, repoIssues.filter((i) => i.status === 'open').length],
                   ['releases', 'Sürüm', Tag, repoReleases.length],
                   ['readme', 'README', BookOpen, null]
@@ -2506,7 +2919,7 @@ export default function App() {
                   }}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden xs:inline sm:inline">{label}</span>
+                  <span className="hidden sm:inline">{label}</span>
                   {count !== null && (
                     <span className="mono text-[11px] opacity-80">{count}</span>
                   )}
@@ -2524,71 +2937,275 @@ export default function App() {
                     onSaveEdit={handleSaveFileEdit}
                     onDeleteFile={handleDeleteFile}
                     onRunInLab={openInPlayground}
+                    onCodeShot={setCodeShotPayload}
                   />
                 ) : (
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-                    <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5">
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5">
                       <span className="text-xs font-medium text-[var(--muted)]">
-                        Dosyalar ({repoFiles.length})
+                        Dosya Ağacı ({repoFiles.length})
                       </span>
                       {isSelectedRepoOwner && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playTap(580);
-                            setShowNewFile(true);
-                          }}
-                          className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)]"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          <span>Yeni Dosya</span>
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            ref={uploadInputRef}
+                            type="file"
+                            multiple
+                            accept=".ts,.tsx,.js,.jsx,.mjs,.py,.html,.css,.json,.md,.sh,.sql,.go,.rs,.kt,.txt,.yml,.yaml,.toml,.xml,.svg"
+                            onChange={handleUploadFiles}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            disabled={uploadingFiles}
+                            onClick={() => {
+                              playTap(560);
+                              uploadInputRef.current?.click();
+                            }}
+                            className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--fg)] disabled:opacity-60"
+                          >
+                            <Upload className="h-3.5 w-3.5 text-[var(--link)]" />
+                            <span>{uploadingFiles ? 'Yükleniyor...' : 'Yükle'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playTap(580);
+                              setShowNewFile(true);
+                            }}
+                            className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)]"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>Yeni Dosya</span>
+                          </button>
+                        </div>
                       )}
                     </div>
 
                     {repoFiles.length === 0 ? (
-                      <div className="p-8 text-center text-xs text-[var(--muted)] space-y-2">
+                      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-xs text-[var(--muted)] space-y-2">
                         <p>Bu repoda henüz kod dosyası yok.</p>
                         {isSelectedRepoOwner && (
-                          <button
-                            type="button"
-                            onClick={() => setShowNewFile(true)}
-                            className="btn-spring rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)]"
-                          >
-                            + İlk Dosyayı Ekle
-                          </button>
+                          <div className="flex flex-wrap justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowNewFile(true)}
+                              className="btn-spring rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)]"
+                            >
+                              + İlk Dosyayı Ekle
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => uploadInputRef.current?.click()}
+                              className="btn-spring inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 py-2 text-xs font-semibold text-[var(--fg)]"
+                            >
+                              <Upload className="h-3.5 w-3.5 text-[var(--link)]" />
+                              <span>Telefondan Yükle</span>
+                            </button>
+                          </div>
                         )}
                       </div>
                     ) : (
-                      <div className="divide-y divide-[var(--border)]">
-                        {repoFiles.map((file) => (
-                          <button
-                            key={file.id}
-                            type="button"
-                            onClick={() => {
-                              playTap(540);
-                              setSelectedFileId(file.id);
-                            }}
-                            className="flex w-full min-h-[54px] items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-2)]/70"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <FileCode2 className="h-4 w-4 shrink-0 text-[var(--link)]" />
-                              <div className="min-w-0">
-                                <div className="mono text-xs sm:text-sm font-medium text-[var(--fg)] truncate">
-                                  {file.path}
+                      <FileTreeView
+                        files={repoFiles}
+                        onOpenFile={(id) => setSelectedFileId(id)}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {repoTab === 'prs' && (
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden animate-spring">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5">
+                  <div className="flex items-center gap-1.5 text-xs">
+                    {(
+                      [
+                        ['open', 'Açık'],
+                        ['merged', 'Birleşti'],
+                        ['closed', 'Kapalı']
+                      ] as const
+                    ).map(([st, label]) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => {
+                          playTap(500);
+                          setPrFilter(st);
+                        }}
+                        className="btn-spring rounded-lg px-2.5 py-1 font-medium"
+                        style={{
+                          backgroundColor:
+                            prFilter === st ? 'var(--surface)' : 'transparent',
+                          color: prFilter === st ? 'var(--fg)' : 'var(--muted)'
+                        }}
+                      >
+                        {label} (
+                        {repoPullRequests.filter((p) => p.status === st).length})
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      playTap(580);
+                      const activeUser = await ensureSignedIn();
+                      if (activeUser) setShowNewPr(true);
+                    }}
+                    className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Yeni PR</span>
+                  </button>
+                </div>
+
+                {repoPullRequests.filter((p) => p.status === prFilter).length ===
+                0 ? (
+                  <div className="p-8 text-center text-xs text-[var(--muted)] space-y-2">
+                    <p>
+                      {prFilter === 'open'
+                        ? 'Şu an açık Pull Request yok.'
+                        : prFilter === 'merged'
+                          ? 'Henüz birleştirilmiş Pull Request yok.'
+                          : 'Kapatılmış Pull Request yok.'}
+                    </p>
+                    {prFilter === 'open' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const activeUser = await ensureSignedIn();
+                          if (activeUser) setShowNewPr(true);
+                        }}
+                        className="btn-spring rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)]"
+                      >
+                        + İlk PR’ı Aç
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--border)]">
+                    {repoPullRequests
+                      .filter((p) => p.status === prFilter)
+                      .map((pr) => {
+                        const isExpanded = expandedPrId === pr.id;
+                        const canManage = Boolean(
+                          user &&
+                            (user.uid === pr.ownerId ||
+                              user.uid === pr.repoOwnerId)
+                        );
+                        return (
+                          <div key={pr.id} className="p-4 space-y-3">
+                            <div className="flex items-start justify-between gap-3">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playTap(520);
+                                  setExpandedPrId((prev) =>
+                                    prev === pr.id ? null : pr.id
+                                  );
+                                }}
+                                className="flex-1 min-w-0 text-left space-y-1.5"
+                              >
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {pr.status === 'merged' ? (
+                                    <GitMerge className="h-4 w-4 text-[var(--link)] shrink-0" />
+                                  ) : pr.status === 'closed' ? (
+                                    <XCircle className="h-4 w-4 text-[var(--danger)] shrink-0" />
+                                  ) : (
+                                    <GitPullRequest className="h-4 w-4 text-[var(--accent)] shrink-0" />
+                                  )}
+                                  <span className="text-sm font-semibold text-[var(--fg)]">
+                                    {pr.title}
+                                  </span>
                                 </div>
-                                <div className="text-[11px] text-[var(--muted)] truncate">
-                                  {file.commitMessage}
+
+                                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                  <span className="mono rounded-md bg-[var(--bg)] border border-[var(--border)] px-1.5 py-0.5 text-[var(--link)]">
+                                    {pr.sourceBranch}
+                                  </span>
+                                  <span className="text-[var(--muted)]">→</span>
+                                  <span className="mono rounded-md bg-[var(--bg)] border border-[var(--border)] px-1.5 py-0.5 text-[var(--fg)]">
+                                    {pr.targetBranch}
+                                  </span>
+                                  <span className="mono text-[var(--muted)]">
+                                    · {pr.filePath}
+                                  </span>
+                                  <span className="mono text-[var(--accent)]">
+                                    +{pr.additions}
+                                  </span>
+                                  <span className="mono text-[var(--danger)]">
+                                    -{pr.deletions}
+                                  </span>
                                 </div>
+
+                                {pr.description && (
+                                  <p className="text-xs text-[var(--muted)] m-0">
+                                    {pr.description}
+                                  </p>
+                                )}
+
+                                <div className="text-[11px] text-[var(--muted)]">
+                                  {pr.authorName} ·{' '}
+                                  {formatRelativeTimeTr(pr.createdAt)} ·{' '}
+                                  <span className="text-[var(--link)]">
+                                    {isExpanded
+                                      ? 'Diff’i gizle'
+                                      : 'Diff’i incele'}
+                                  </span>
+                                </div>
+                              </button>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {pr.status === 'open' && isSelectedRepoOwner && (
+                                  <button
+                                    type="button"
+                                    disabled={mergingPrId === pr.id}
+                                    onClick={() => handleMergePullRequest(pr)}
+                                    className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] disabled:opacity-60"
+                                  >
+                                    <GitMerge className="h-3.5 w-3.5" />
+                                    <span>
+                                      {mergingPrId === pr.id
+                                        ? 'Birleşiyor...'
+                                        : 'Merge'}
+                                    </span>
+                                  </button>
+                                )}
+                                {pr.status !== 'merged' && canManage && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleClosePullRequest(pr)}
+                                    className="btn-spring rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs text-[var(--muted)] hover:text-[var(--fg)]"
+                                  >
+                                    {pr.status === 'open' ? 'Kapat' : 'Aç'}
+                                  </button>
+                                )}
+                                {canManage && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeletePullRequest(pr)}
+                                    className="btn-spring inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--danger)]"
+                                    aria-label="PR sil"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
                               </div>
                             </div>
-                            <span className="text-[11px] text-[var(--muted)] shrink-0">
-                              {formatRelativeTimeTr(file.updatedAt)}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
+
+                            {isExpanded && (
+                              <CommitDiffView
+                                patch={pr.diffPatch}
+                                filePath={pr.filePath}
+                                additions={pr.additions}
+                                deletions={pr.deletions}
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
                   </div>
                 )}
               </div>
@@ -2988,43 +3605,23 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        setReadmeDraft(selectedRepo.readme);
+                        playTap(560);
                         setEditingReadme(true);
                       }}
                       className="btn-spring rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--fg)]"
                     >
-                      Düzenle
+                      Canlı Düzenle
                     </button>
                   )}
                 </div>
 
                 <div className="p-5">
                   {editingReadme ? (
-                    <div className="space-y-3">
-                      <textarea
-                        rows={10}
-                        maxLength={12000}
-                        value={readmeDraft}
-                        onChange={(e) => setReadmeDraft(e.target.value)}
-                        className="mono w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-xs leading-relaxed text-[var(--fg)] outline-none focus:border-[var(--accent)]"
-                      />
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setEditingReadme(false)}
-                          className="btn-spring rounded-xl border border-[var(--border)] px-3.5 py-2 text-xs text-[var(--muted)]"
-                        >
-                          Vazgeç
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleSaveReadme}
-                          className="btn-spring rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)]"
-                        >
-                          Kaydet
-                        </button>
-                      </div>
-                    </div>
+                    <ReadmeEditor
+                      initialValue={selectedRepo.readme}
+                      onSave={handleSaveReadme}
+                      onCancel={() => setEditingReadme(false)}
+                    />
                   ) : (
                     <MarkdownView content={selectedRepo.readme} />
                   )}
@@ -3126,6 +3723,13 @@ export default function App() {
         onClose={() => setShowNewFile(false)}
         onSubmit={handleCreateFile}
       />
+      <PullRequestModal
+        open={showNewPr}
+        onClose={() => setShowNewPr(false)}
+        defaultBranch={selectedRepo?.defaultBranch || 'main'}
+        files={repoFiles}
+        onSubmit={handleCreatePullRequest}
+      />
       <CreateIssueModal
         open={showNewIssue}
         onClose={() => setShowNewIssue(false)}
@@ -3145,6 +3749,11 @@ export default function App() {
         open={showNewResource}
         onClose={() => setShowNewResource(false)}
         onSubmit={handleCreateResource}
+      />
+      <CodeShotModal
+        payload={codeShotPayload}
+        onClose={() => setCodeShotPayload(null)}
+        onNotify={notify}
       />
 
       {toast && (

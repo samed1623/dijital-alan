@@ -81,7 +81,7 @@ export function ProfileModal({
         bio: bio.trim(),
         location: location.trim(),
         websiteUrl: cleanUrl,
-        githubHandle: githubHandle.trim().replace(/^@/, '').slice(0, 40),
+        githubHandle: githubHandle.trim().replace(/^@/, '').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 40),
         pinnedRepoIds: Array.from(new Set(pinnedRepoIds)).slice(0, 4)
       });
       onClose();

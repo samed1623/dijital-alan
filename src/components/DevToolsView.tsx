@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Regex,
+  Send,
   Sparkles,
   Terminal,
   Trash2
@@ -23,9 +24,11 @@ import {
 import { playTap } from '../utils/sound';
 import { CodePlayground, type PlaygroundPayload } from './CodePlayground';
 import { CheatSheets } from './CheatSheets';
+import { ApiTester } from './ApiTester';
 
 export type ToolTab =
   | 'playground'
+  | 'api'
   | 'sheets'
   | 'json'
   | 'regex'
@@ -280,6 +283,7 @@ export function DevToolsView({
           {(
             [
               ['playground', 'Kod Lab', Play],
+              ['api', 'API Test', Send],
               ['sheets', 'Kopya Kağıtları', BookMarked],
               ['json', 'JSON', Braces],
               ['regex', 'Regex', Regex],
@@ -320,6 +324,9 @@ export function DevToolsView({
           onNotify={onNotify}
         />
       )}
+
+      {/* TAB: MINI POSTMAN API TESTER */}
+      {tab === 'api' && <ApiTester onNotify={onNotify} />}
 
       {/* TAB: CHEAT SHEETS */}
       {tab === 'sheets' && <CheatSheets onNotify={onNotify} />}

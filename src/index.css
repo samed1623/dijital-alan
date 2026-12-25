@@ -41,6 +41,58 @@
   --heat-4: #216E39;
 }
 
+/* Selectable developer accent palettes */
+[data-accent="ocean"] {
+  --accent: #388BFD;
+  --accent-fg: #071324;
+  --heat-1: #0D2D56;
+  --heat-2: #1158C7;
+  --heat-3: #388BFD;
+  --heat-4: #79C0FF;
+}
+[data-theme="light"][data-accent="ocean"] {
+  --accent: #0969DA;
+  --accent-fg: #FFFFFF;
+  --heat-1: #B6E3FF;
+  --heat-2: #54AEFF;
+  --heat-3: #218BFF;
+  --heat-4: #0969DA;
+}
+
+[data-accent="amber"] {
+  --accent: #E3B341;
+  --accent-fg: #1A1202;
+  --heat-1: #4A3208;
+  --heat-2: #8A5C0C;
+  --heat-3: #C69026;
+  --heat-4: #F2CC60;
+}
+[data-theme="light"][data-accent="amber"] {
+  --accent: #9A6700;
+  --accent-fg: #FFFFFF;
+  --heat-1: #FCE18B;
+  --heat-2: #E3B341;
+  --heat-3: #BF8700;
+  --heat-4: #9A6700;
+}
+
+[data-accent="coral"] {
+  --accent: #F18E33;
+  --accent-fg: #1C0D03;
+  --heat-1: #4E2208;
+  --heat-2: #8E3B0E;
+  --heat-3: #D45D18;
+  --heat-4: #FFA657;
+}
+[data-theme="light"][data-accent="coral"] {
+  --accent: #BC4C00;
+  --accent-fg: #FFFFFF;
+  --heat-1: #FFD8B5;
+  --heat-2: #FFA657;
+  --heat-3: #E16F24;
+  --heat-4: #BC4C00;
+}
+
 * {
   box-sizing: border-box;
 }

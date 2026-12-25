@@ -169,11 +169,41 @@
         "bio": { "type": "string", "maxLength": 240 },
         "location": { "type": "string", "maxLength": 60 },
         "websiteUrl": { "type": "string", "maxLength": 240 },
-        "githubHandle": { "type": "string", "maxLength": 40 },
+        "githubHandle": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9-]*$" },
         "pinnedRepoIds": { "type": "array", "description": "Up to 4 pinned repository document IDs" },
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["uid", "isPublic", "displayName", "handle", "bio", "location", "websiteUrl", "githubHandle", "pinnedRepoIds", "updatedAt"]
+    },
+    "PullRequest": {
+      "title": "Pull Request",
+      "description": "Proposed file addition or edit against a repository branch with live line diff and one-tap merge.",
+      "type": "object",
+      "properties": {
+        "repoId": { "type": "string", "maxLength": 80 },
+        "repoOwnerId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 60 },
+        "repoIsPublic": { "type": "boolean" },
+        "title": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "sourceBranch": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9._/-]+$" },
+        "targetBranch": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9._/-]+$" },
+        "filePath": { "type": "string", "maxLength": 120, "pattern": "^[a-zA-Z0-9._/-]+$" },
+        "proposedContent": { "type": "string", "maxLength": 25000 },
+        "diffPatch": { "type": "string", "maxLength": 8000 },
+        "additions": { "type": "integer" },
+        "deletions": { "type": "integer" },
+        "status": { "type": "string", "pattern": "^(open|merged|closed)$" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "mergedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "repoId", "repoOwnerId", "ownerId", "authorName", "repoIsPublic",
+        "title", "description", "sourceBranch", "targetBranch", "filePath",
+        "proposedContent", "diffPatch", "additions", "deletions", "status",
+        "createdAt", "mergedAt"
+      ]
     }
   },
   "firestore": {
@@ -182,6 +212,7 @@
     "/commits/{commitId}": { "schema": "Commit", "description": "Immutable commit history with optional line diff patches." },
     "/issues/{issueId}": { "schema": "Issue", "description": "Issues and tasks opened on repositories." },
     "/issue_comments/{commentId}": { "schema": "IssueComment", "description": "Threaded replies on repository issues." },
+    "/pull_requests/{prId}": { "schema": "PullRequest", "description": "Pull requests proposing file changes with diff and merge status." },
     "/releases/{releaseId}": { "schema": "Release", "description": "Tagged software releases for repositories." },
     "/stars/{starId}": { "schema": "Star", "description": "Repository stars keyed as {repoId}_{ownerId}." },
     "/snippets/{snippetId}": { "schema": "Snippet", "description": "Reusable developer code snippets." },

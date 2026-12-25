@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  Camera,
   Check,
   Code2,
   Copy,
@@ -23,6 +24,7 @@ import {
 import { formatRelativeTimeTr, tokenizeLine } from '../utils/syntax';
 import { playTap } from '../utils/sound';
 import type { PlaygroundPayload } from './CodePlayground';
+import type { CodeShotPayload } from './CodeShotModal';
 
 const TOKEN_COLORS: Record<string, string> = {
   keyword: '#FF7B72',
@@ -45,6 +47,7 @@ interface SnippetLibraryProps {
   onDelete: (snippet: Snippet) => Promise<void>;
   onSeedLibrary: () => Promise<void>;
   onRunInLab: (payload: PlaygroundPayload) => void;
+  onCodeShot?: (payload: CodeShotPayload) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -57,6 +60,7 @@ export function SnippetLibrary({
   onDelete,
   onSeedLibrary,
   onRunInLab,
+  onCodeShot,
   onNotify
 }: SnippetLibraryProps) {
   const [search, setSearch] = useState('');
@@ -359,6 +363,24 @@ export function SnippetLibrary({
                           >
                             <Play className="h-3 w-3" fill="currentColor" />
                             <span>Çalıştır</span>
+                          </button>
+                        )}
+                        {onCodeShot && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playTap(600);
+                              onCodeShot({
+                                title: snip.title,
+                                language: snip.language,
+                                code: snip.code
+                              });
+                            }}
+                            className="btn-spring inline-flex h-[34px] w-[34px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--link)]"
+                            aria-label="Kod kartı PNG oluştur"
+                            title="Kod kartı PNG oluştur"
+                          >
+                            <Camera className="h-3.5 w-3.5" />
                           </button>
                         )}
                         <button

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ArrowLeft,
+  Camera,
   Check,
   Copy,
   Download,
@@ -15,6 +16,7 @@ import type { RepoFile } from '../types';
 import { formatRelativeTimeTr, tokenizeLine } from '../utils/syntax';
 import { playTap } from '../utils/sound';
 import type { PlaygroundPayload } from './CodePlayground';
+import type { CodeShotPayload } from './CodeShotModal';
 
 interface CodeViewerProps {
   file: RepoFile;
@@ -27,6 +29,7 @@ interface CodeViewerProps {
   ) => Promise<void>;
   onDeleteFile: (file: RepoFile) => Promise<void>;
   onRunInLab?: (payload: PlaygroundPayload) => void;
+  onCodeShot?: (payload: CodeShotPayload) => void;
 }
 
 const TOKEN_COLORS: Record<string, string> = {
@@ -44,7 +47,8 @@ export function CodeViewer({
   onBack,
   onSaveEdit,
   onDeleteFile,
-  onRunInLab
+  onRunInLab,
+  onCodeShot
 }: CodeViewerProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(file.content);
@@ -165,6 +169,25 @@ export function CodeViewer({
           >
             <Download className="h-3.5 w-3.5" />
           </button>
+
+          {onCodeShot && !editing && (
+            <button
+              type="button"
+              onClick={() => {
+                playTap(600);
+                onCodeShot({
+                  title: file.path,
+                  language: file.language,
+                  code: file.content
+                });
+              }}
+              className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--link)]"
+              aria-label="Kod kartı PNG oluştur"
+              title="Kod kartı PNG oluştur"
+            >
+              <Camera className="h-3.5 w-3.5" />
+            </button>
+          )}
 
           {canEdit && !editing && (
             <>

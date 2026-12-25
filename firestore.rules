@@ -6,11 +6,12 @@ rules_version = '2';
 // - Collection commits (ID: auto, immutable) -> repoId: string (1..80), ownerId: string (1..128), authorName: string (1..60), repoIsPublic: bool (matches parent repo), sha: string (^[a-f0-9]{7,12}$), message: string (1..160), filePath: string (1..120), additions: int (0..100000), deletions: int (0..100000), diffPatch: string optional (0..8000), createdAt: string (1..40)
 // - Collection issues (ID: auto) -> repoId: string (immutable, 1..80), repoOwnerId: string (immutable, matches parent repo owner), ownerId: string (immutable, 1..128), authorName: string (immutable, 1..60), repoIsPublic: bool (immutable, matches parent repo), title: string (1..120), body: string (0..4000), label: 'bug'|'ozellik'|'tasarim'|'soru', status: 'open'|'closed' ('open' on create), createdAt: string (immutable, 1..40)
 // - Collection issue_comments (ID: auto, immutable) -> issueId: string (1..80, parent issue exists and matches repoId/repoOwnerId/repoIsPublic), repoId: string (1..80), repoOwnerId: string (1..128), ownerId: string (1..128), authorName: string (1..60), repoIsPublic: bool, body: string (1..2000), createdAt: string (1..40)
+// - Collection pull_requests (ID: auto) -> repoId: string (immutable, 1..80), repoOwnerId: string (immutable, matches parent repo), ownerId: string (immutable, 1..128), authorName: string (immutable, 1..60), repoIsPublic: bool (immutable, matches parent repo), title: string (1..120), description: string (0..2000), sourceBranch: string (immutable, 1..40, ^[a-zA-Z0-9._/-]+$), targetBranch: string (immutable, 1..40, ^[a-zA-Z0-9._/-]+$), filePath: string (immutable, 1..120, ^[a-zA-Z0-9._/-]+$), proposedContent: string (0..25000), diffPatch: string (0..8000), additions: int (0..100000), deletions: int (0..100000), status: 'open'|'merged'|'closed' ('open' on create), createdAt: string (immutable, 1..40), mergedAt: string (0..40, '' on create)
 // - Collection releases (ID: auto, immutable) -> repoId: string (1..80, parent repo owned by caller), ownerId: string (1..128), authorName: string (1..60), repoIsPublic: bool (matches parent repo), tagName: string (1..32, ^[a-zA-Z0-9._-]+$), title: string (1..100), notes: string (0..4000), prerelease: bool, createdAt: string (1..40)
 // - Collection stars (ID: {repoId}_{ownerId}, immutable) -> repoId: string (1..80), ownerId: string (1..128), repoIsPublic: bool (matches parent repo), createdAt: string (1..40)
 // - Collection snippets (ID: auto) -> title: string (1..90), description: string (0..240), code: string (1..15000), language: string (1..32), category: 'hook'|'api'|'css'|'veri'|'cli'|'algoritma', isPublic: bool, ownerId: string (immutable, 1..128), authorName: string (immutable, 1..60), createdAt: string (immutable, 1..40), updatedAt: string (1..40)
 // - Collection resources (ID: auto) -> title: string (1..90), url: http/https string (1..512), note: string (0..260), category: 'dokuman'|'kutuphane'|'arac'|'egitim'|'tasarim', isPublic: bool, ownerId: string (immutable, 1..128), authorName: string (immutable, 1..60), createdAt: string (1..40)
-// - Collection profiles (ID: {userId}, PII-free) -> uid: string (==userId, immutable), isPublic: bool, displayName: string (1..60), handle: string (1..40, ^[a-zA-Z0-9._-]+$), bio: string (0..240), location: string (0..60), websiteUrl: string ('' or http/https URL <=240), githubHandle: string (0..40), pinnedRepoIds: list (<=4 unique strings <=80), updatedAt: string (1..40)
+// - Collection profiles (ID: {userId}, PII-free) -> uid: string (==userId, immutable), isPublic: bool, displayName: string (1..60), handle: string (1..40, ^[a-zA-Z0-9._-]+$), bio: string (0..240), location: string (0..60), websiteUrl: string ('' or http/https URL <=240), githubHandle: string (0..40, ^[a-zA-Z0-9-]*$), pinnedRepoIds: list (<=4 unique strings <=80), updatedAt: string (1..40)
 //
 // Access Matrix:
 // - repos -> get/list: public if isPublic==true else owner; create: authenticated (ownerId==uid); update: owner (immutable ownerId, ownerName, createdAt, isPublic, visibility, forkedFrom); delete: owner
@@ -18,11 +19,12 @@ rules_version = '2';
 // - commits -> get/list: public if repoIsPublic==true else owner; create: repo owner verified via parent get(); update/delete: denied
 // - issues -> get/list: public if repoIsPublic==true else issue author or repo owner; create: authenticated on accessible parent repo; update: issue author (immutable FKs/attribution) or repo owner (status only); delete: issue author or repo owner
 // - issue_comments -> get/list: public if repoIsPublic==true else comment author or repo owner; create: authenticated on accessible parent issue verified via get(); update: denied; delete: comment author or repo owner
+// - pull_requests -> get/list: public if repoIsPublic==true else PR author or repo owner; create: authenticated on accessible parent repo (status=='open', mergedAt==''); update: repo owner (status/mergedAt) or PR author (cannot merge unless repo owner); delete: PR author or repo owner
 // - releases -> get/list: public if repoIsPublic==true else owner; create: repo owner verified via parent get(); update: denied; delete: owner
 // - stars -> get/list: public if repoIsPublic==true else owner; create: authenticated with deterministic ID {repoId}_{uid} on accessible parent repo; update: denied; delete: star owner
 // - snippets -> get/list: public if isPublic==true else owner; create: authenticated (ownerId==uid); update: owner (immutable ownerId, authorName, createdAt); delete: owner
 // - resources -> get/list: public if isPublic==true else owner; create: authenticated (ownerId==uid); update: owner (immutable ownerId, authorName, createdAt); delete: owner
-// - profiles -> get/list: public if isPublic==true else owner; create/update: owner (uid==userId==auth.uid); delete: owner
+// - profiles -> get: owner or public doc; list: public if isPublic==true else owner; create/update: owner (uid==userId==auth.uid); delete: owner
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -312,6 +314,42 @@ service cloud.firestore {
         && isNonEmptyString(data.createdAt, 40);
     }
 
+    function isValidPullRequest(data) {
+      return data.keys().hasAll([
+          'repoId', 'repoOwnerId', 'ownerId', 'authorName', 'repoIsPublic',
+          'title', 'description', 'sourceBranch', 'targetBranch', 'filePath',
+          'proposedContent', 'diffPatch', 'additions', 'deletions', 'status',
+          'createdAt', 'mergedAt'
+        ])
+        && data.keys().hasOnly([
+          'repoId', 'repoOwnerId', 'ownerId', 'authorName', 'repoIsPublic',
+          'title', 'description', 'sourceBranch', 'targetBranch', 'filePath',
+          'proposedContent', 'diffPatch', 'additions', 'deletions', 'status',
+          'createdAt', 'mergedAt'
+        ])
+        && isNonEmptyString(data.repoId, 80)
+        && isNonEmptyString(data.repoOwnerId, 128)
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.authorName, 60)
+        && data.repoIsPublic is bool
+        && isNonEmptyString(data.title, 120)
+        && isBoundedString(data.description, 2000)
+        && isNonEmptyString(data.sourceBranch, 40)
+        && data.sourceBranch.matches("^[a-zA-Z0-9._/-]+$")
+        && isNonEmptyString(data.targetBranch, 40)
+        && data.targetBranch.matches("^[a-zA-Z0-9._/-]+$")
+        && isNonEmptyString(data.filePath, 120)
+        && data.filePath.matches("^[a-zA-Z0-9._/-]+$")
+        && isBoundedString(data.proposedContent, 25000)
+        && isBoundedString(data.diffPatch, 8000)
+        && data.additions is int && data.additions >= 0 && data.additions <= 100000
+        && data.deletions is int && data.deletions >= 0 && data.deletions <= 100000
+        && data.status is string
+        && (data.status == 'open' || data.status == 'merged' || data.status == 'closed')
+        && isNonEmptyString(data.createdAt, 40)
+        && isBoundedString(data.mergedAt, 40);
+    }
+
     function isValidProfile(data) {
       return data.keys().hasAll([
           'uid', 'isPublic', 'displayName', 'handle', 'bio', 'location',
@@ -329,7 +367,7 @@ service cloud.firestore {
         && isBoundedString(data.bio, 240)
         && isBoundedString(data.location, 60)
         && (data.websiteUrl == '' || isValidUrl(data.websiteUrl, 240))
-        && isBoundedString(data.githubHandle, 40)
+        && (data.githubHandle == '' || (isNonEmptyString(data.githubHandle, 40) && data.githubHandle.matches("^[a-zA-Z0-9-]+$")))
         && isValidPinnedList(data.pinnedRepoIds)
         && isNonEmptyString(data.updatedAt, 40);
     }
@@ -444,6 +482,66 @@ service cloud.firestore {
         && (resource.data.ownerId == request.auth.uid || resource.data.repoOwnerId == request.auth.uid);
     }
 
+    match /pull_requests/{prId} {
+      allow get, list: if resource.data.repoIsPublic == true
+        || (
+          isAuthenticated()
+          && (resource.data.repoOwnerId == request.auth.uid || resource.data.ownerId == request.auth.uid)
+        );
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.mergedAt == ''
+        && isValidPullRequest(request.resource.data)
+        && canAccessRepoForIssue(
+          request.resource.data.repoId,
+          request.resource.data.repoOwnerId,
+          request.resource.data.repoIsPublic
+        );
+
+      allow update: if isAuthenticated()
+        && isValidPullRequest(request.resource.data)
+        && areImmutableFieldsUnchanged([
+          'repoId', 'repoOwnerId', 'ownerId', 'authorName',
+          'repoIsPublic', 'createdAt', 'sourceBranch', 'targetBranch', 'filePath'
+        ])
+        && (
+          (
+            resource.data.repoOwnerId == request.auth.uid
+            && resource.data.status != 'merged'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'mergedAt'])
+            && (
+              (
+                resource.data.status == 'open'
+                && request.resource.data.status == 'merged'
+                && request.resource.data.mergedAt.size() >= 1
+              )
+              || (
+                request.resource.data.status != 'merged'
+                && request.resource.data.mergedAt == ''
+              )
+            )
+          )
+          || (
+            resource.data.ownerId == request.auth.uid
+            && resource.data.status == 'open'
+            && request.resource.data.status != 'merged'
+            && request.resource.data.mergedAt == ''
+          )
+          || (
+            resource.data.ownerId == request.auth.uid
+            && resource.data.status == 'closed'
+            && request.resource.data.status == 'open'
+            && request.resource.data.mergedAt == ''
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'mergedAt'])
+          )
+        );
+
+      allow delete: if isAuthenticated()
+        && (resource.data.ownerId == request.auth.uid || resource.data.repoOwnerId == request.auth.uid);
+    }
+
     match /releases/{releaseId} {
       allow get, list: if resource.data.repoIsPublic == true
         || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
@@ -514,7 +612,10 @@ service cloud.firestore {
     }
 
     match /profiles/{userId} {
-      allow get, list: if resource.data.isPublic == true || isOwner(userId);
+      allow get: if isOwner(userId)
+        || (resource != null && resource.data.isPublic == true);
+
+      allow list: if resource.data.isPublic == true || isOwner(userId);
 
       allow create: if isOwner(userId)
         && request.resource.data.uid == userId

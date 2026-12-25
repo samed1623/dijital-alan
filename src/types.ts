@@ -1,8 +1,10 @@
 export type RepoVisibility = 'public' | 'private';
 export type IssueLabel = 'bug' | 'ozellik' | 'tasarim' | 'soru';
 export type IssueStatus = 'open' | 'closed';
+export type PullRequestStatus = 'open' | 'merged' | 'closed';
 export type SnippetCategory = 'hook' | 'api' | 'css' | 'veri' | 'cli' | 'algoritma';
 export type ResourceCategory = 'dokuman' | 'kutuphane' | 'arac' | 'egitim' | 'tasarim';
+export type AccentTheme = 'emerald' | 'ocean' | 'amber' | 'coral';
 
 export interface Repo {
   id: string;
@@ -73,6 +75,27 @@ export interface IssueComment {
   repoIsPublic: boolean;
   body: string;
   createdAt: string;
+}
+
+export interface PullRequestItem {
+  id: string;
+  repoId: string;
+  repoOwnerId: string;
+  ownerId: string;
+  authorName: string;
+  repoIsPublic: boolean;
+  title: string;
+  description: string;
+  sourceBranch: string;
+  targetBranch: string;
+  filePath: string;
+  proposedContent: string;
+  diffPatch: string;
+  additions: number;
+  deletions: number;
+  status: PullRequestStatus;
+  createdAt: string;
+  mergedAt: string;
 }
 
 export interface ReleaseItem {
