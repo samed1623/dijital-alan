@@ -1,0 +1,191 @@
+{
+  "entities": {
+    "Repo": {
+      "title": "Repository",
+      "description": "A code repository owned by a user with visibility, primary language, tags, and README content.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 60, "pattern": "^[a-zA-Z0-9._-]+$" },
+        "description": { "type": "string", "maxLength": 240 },
+        "language": { "type": "string", "maxLength": 32 },
+        "tags": { "type": "array", "description": "Optional topic tags (up to 6 unique strings <= 32 chars)" },
+        "visibility": { "type": "string", "pattern": "^(public|private)$" },
+        "isPublic": { "type": "boolean" },
+        "defaultBranch": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9._/-]+$" },
+        "readme": { "type": "string", "maxLength": 12000 },
+        "forkedFrom": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 60 },
+        "ownerPhoto": { "type": "string", "maxLength": 512 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "name", "description", "language", "visibility", "isPublic",
+        "defaultBranch", "readme", "ownerId", "ownerName", "createdAt", "updatedAt"
+      ]
+    },
+    "RepoFile": {
+      "title": "Repository File",
+      "description": "A source code or documentation file belonging to a repository.",
+      "type": "object",
+      "properties": {
+        "repoId": { "type": "string", "maxLength": 80 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "repoIsPublic": { "type": "boolean" },
+        "path": { "type": "string", "maxLength": 120, "pattern": "^[a-zA-Z0-9._/-]+$" },
+        "content": { "type": "string", "maxLength": 25000 },
+        "language": { "type": "string", "maxLength": 32 },
+        "commitMessage": { "type": "string", "maxLength": 140 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["repoId", "ownerId", "repoIsPublic", "path", "content", "language", "commitMessage", "updatedAt"]
+    },
+    "Commit": {
+      "title": "Commit",
+      "description": "Immutable history entry created whenever a repository or file is created or edited.",
+      "type": "object",
+      "properties": {
+        "repoId": { "type": "string", "maxLength": 80 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 60 },
+        "repoIsPublic": { "type": "boolean" },
+        "sha": { "type": "string", "maxLength": 12, "pattern": "^[a-f0-9]{7,12}$" },
+        "message": { "type": "string", "maxLength": 160 },
+        "filePath": { "type": "string", "maxLength": 120 },
+        "additions": { "type": "integer" },
+        "deletions": { "type": "integer" },
+        "diffPatch": { "type": "string", "maxLength": 8000 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["repoId", "ownerId", "authorName", "repoIsPublic", "sha", "message", "filePath", "additions", "deletions", "createdAt"]
+    },
+    "Issue": {
+      "title": "Issue",
+      "description": "Task, bug report, or feature proposal filed on a repository.",
+      "type": "object",
+      "properties": {
+        "repoId": { "type": "string", "maxLength": 80 },
+        "repoOwnerId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 60 },
+        "repoIsPublic": { "type": "boolean" },
+        "title": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "label": { "type": "string", "pattern": "^(bug|ozellik|tasarim|soru)$" },
+        "status": { "type": "string", "pattern": "^(open|closed)$" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["repoId", "repoOwnerId", "ownerId", "authorName", "repoIsPublic", "title", "body", "label", "status", "createdAt"]
+    },
+    "IssueComment": {
+      "title": "Issue Comment",
+      "description": "Threaded reply posted on a repository issue.",
+      "type": "object",
+      "properties": {
+        "issueId": { "type": "string", "maxLength": 80 },
+        "repoId": { "type": "string", "maxLength": 80 },
+        "repoOwnerId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 60 },
+        "repoIsPublic": { "type": "boolean" },
+        "body": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["issueId", "repoId", "repoOwnerId", "ownerId", "authorName", "repoIsPublic", "body", "createdAt"]
+    },
+    "Release": {
+      "title": "Release",
+      "description": "Tagged software release with Markdown changelog notes for a repository.",
+      "type": "object",
+      "properties": {
+        "repoId": { "type": "string", "maxLength": 80 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 60 },
+        "repoIsPublic": { "type": "boolean" },
+        "tagName": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9._-]+$" },
+        "title": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "prerelease": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["repoId", "ownerId", "authorName", "repoIsPublic", "tagName", "title", "notes", "prerelease", "createdAt"]
+    },
+    "Star": {
+      "title": "Star",
+      "description": "A user star bookmark on a repository, keyed by {repoId}_{ownerId}.",
+      "type": "object",
+      "properties": {
+        "repoId": { "type": "string", "maxLength": 80 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "repoIsPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["repoId", "ownerId", "repoIsPublic", "createdAt"]
+    },
+    "Snippet": {
+      "title": "Code Snippet",
+      "description": "Reusable developer code snippet (Gist-style) with category, language, and visibility.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 90 },
+        "description": { "type": "string", "maxLength": 240 },
+        "code": { "type": "string", "maxLength": 15000 },
+        "language": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "pattern": "^(hook|api|css|veri|cli|algoritma)$" },
+        "isPublic": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["title", "description", "code", "language", "category", "isPublic", "ownerId", "authorName", "createdAt", "updatedAt"]
+    },
+    "DevResource": {
+      "title": "Developer Resource",
+      "description": "Curated developer documentation, library, tool, or learning bookmark.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 90 },
+        "url": { "type": "string", "maxLength": 512 },
+        "note": { "type": "string", "maxLength": 260 },
+        "category": { "type": "string", "pattern": "^(dokuman|kutuphane|arac|egitim|tasarim)$" },
+        "isPublic": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["title", "url", "note", "category", "isPublic", "ownerId", "authorName", "createdAt"]
+    },
+    "DeveloperProfile": {
+      "title": "Developer Profile",
+      "description": "Public PII-free developer profile card keyed by user UID with bio, links, and pinned repo IDs.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "isPublic": { "type": "boolean" },
+        "displayName": { "type": "string", "maxLength": 60 },
+        "handle": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9._-]+$" },
+        "bio": { "type": "string", "maxLength": 240 },
+        "location": { "type": "string", "maxLength": 60 },
+        "websiteUrl": { "type": "string", "maxLength": 240 },
+        "githubHandle": { "type": "string", "maxLength": 40 },
+        "pinnedRepoIds": { "type": "array", "description": "Up to 4 pinned repository document IDs" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["uid", "isPublic", "displayName", "handle", "bio", "location", "websiteUrl", "githubHandle", "pinnedRepoIds", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/repos/{repoId}": { "schema": "Repo", "description": "Top-level repositories readable if public or owned by the caller." },
+    "/files/{fileId}": { "schema": "RepoFile", "description": "Source files belonging to repositories." },
+    "/commits/{commitId}": { "schema": "Commit", "description": "Immutable commit history with optional line diff patches." },
+    "/issues/{issueId}": { "schema": "Issue", "description": "Issues and tasks opened on repositories." },
+    "/issue_comments/{commentId}": { "schema": "IssueComment", "description": "Threaded replies on repository issues." },
+    "/releases/{releaseId}": { "schema": "Release", "description": "Tagged software releases for repositories." },
+    "/stars/{starId}": { "schema": "Star", "description": "Repository stars keyed as {repoId}_{ownerId}." },
+    "/snippets/{snippetId}": { "schema": "Snippet", "description": "Reusable developer code snippets." },
+    "/resources/{resourceId}": { "schema": "DevResource", "description": "Curated developer documentation and tool bookmarks." },
+    "/profiles/{userId}": { "schema": "DeveloperProfile", "description": "Public PII-free developer profile cards keyed by UID." }
+  }
+}

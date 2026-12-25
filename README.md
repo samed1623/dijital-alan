@@ -1,25 +1,47 @@
-# Dijital Alan
+# SamedHub — Kişisel Yazılımcı Kütüphanesi & Repo Platformu
 
-Mobilden adım adım geliştirilen, akışkan animasyonlar, Web Audio ses efektleri, **Lo-Fi Ritim Kutusu** ve **Refleks Arenası** mini oyunu içeren tek sayfalık kişisel web alanı.
+Mobil öncelikli, gerçek zamanlı ve bol animasyonlu kişisel GitHub klonu ve yazılımcı kütüphanesi.
 
-## Özellikler
+**Canlı Adres:** [https://samedbinay.cloud.run](https://samedbinay.cloud.run)
 
-- **Dokunmatik Akışkan Dalga Sahnesi**: Giriş kartında parmak/imleç hareketlerine tepki veren 60fps Canvas dalgaları ve dokunuş halkaları.
-- **Lo-Fi Ritim Kutusu**: Hiç harici ses dosyası kullanmadan Web Audio API ile çalışan 4 kanallı (`Kick`, `Snare`, `Hi-Hat`, `Akord`) 8 adımlı beat stüdyosu, BPM ayarı, hazır ritimler ve canlı ekolayzer.
-- **Refleks Arenası (Normal & Turbo)**: 20 saniyelik tek elle oynanan mobil refleks oyunu, kombo çarpanı, yükselen pentatonik ses efektleri, yerel rekor kaydı ve konfeti kutlaması.
-- **3D Eğimli Vitrin Kartları**: İşaretçi hareketine göre eğilen kartlar, animasyonlu alt çekmece (bottom sheet) detay görünümü ve yeni kart ekleme.
-- **Odak Sayacı & Kutu Nefesi**: 25/15/5 dakikalık odak sayacı ve sesli 4-4-4-4 Kutu Nefesi egzersizi.
-- **5 Canlı Tema**: Sistem (Açık/Koyu otomatik), Sıcak Kağıt, Gece Kahvesi, Orman ve Gün Batımı + Animasyon Sakin modu.
-- **Sıfır Kurulum**: Tek `index.html` dosyası; doğrudan tarayıcıda açılabilir veya GitHub Pages üzerinden yayınlanabilir.
+## Öne Çıkan Özellikler
 
-## Yerel Çalıştırma
+### Repo & Kod Yönetimi
+- **Açık / Gizli Repolar**: Konu etiketleri (`tags`), ana dil çubuğu, README Markdown önizleme, tek tıkla **Fork** ve JSON dışa aktarma.
+- **GitHub’dan Tek Tıkla İçe Aktar**: Herhangi bir açık GitHub reposunu (`kullanici/repo` veya URL ile) README ve metin tabanlı kaynak dosyalarıyla doğrudan SamedHub’a çekme.
+- **Kod Görüntüleyici & Canlı Düzenleyici**: Sözdizimi renklendirme, tarayıcıdan dosya düzenleyip yeni commit oluşturma, dosya indirme ve doğrudan **Kod Lab**’da çalıştırma.
+- **Satır Satır Commit Diff Görüntüleyici**: Her commit’te eklenen (`+` yeşil) ve silinen (`-` kırmızı) satırları açılır diff panelinde inceleme.
+- **Sürümler (Releases)**: Semantik sürüm etiketleri (`v1.0.0`, ön sürüm rozeti) ve Markdown değişiklik notları yayınlama.
+- **Issue & Zincirli Yorumlar**: Hata / Özellik / Tasarım / Soru etiketli issue takibi, durum değiştirme ve issue altında çoklu yanıt akışı.
+- **Geliştirici Profili & Sabitlenmiş Repolar**: Biyografi, konum, web sitesi, GitHub bağlantısı ve ana sayfada en fazla 4 sabitlenmiş repo vitrini + 12 haftalık katkı ısı haritası.
 
-Herhangi bir derleme adımı gerekmez. `index.html` dosyasını doğrudan tarayıcıda açabilir veya basit bir yerel sunucu ile görüntüleyebilirsin:
+### Yazılımcı Kütüphanesi & Araç Kutusu
+- **Kod Parçacıkları (Snippets / Gist)**: Kategori ve dil filtreli kod kütüphanesi, tek tıkla kopyalama, düzenleme ve **Kod Lab**’da anında çalıştırma.
+- **Kod Lab (Canlı Sandbox)**: İzole sandbox iframe içinde HTML/CSS/JS canlı önizleme ve dahili JS konsolu.
+- **Hızlı Referans (Cheat Sheets)**: Git, Terminal, HTTP durum kodları, CSS Flexbox/Grid ve Big-O kartları.
+- **Geliştirici Araçları**: JSON biçimlendirici, canlı Regex test aracı, Base64 / URL / JWT çözücü, UUID / rastgele token / SHA-256 / renk dönüştürücü ve kaynak yer imleri.
+- **Komut Paleti (`⌘K` / `Ctrl+K`)**: Repolar, kod parçacıkları ve araçlar arasında anında gezinme, koyu/açık tema ve Web Audio dokunsal geri bildirim sesleri.
+
+## Teknoloji Yığını
+
+- **Frontend**: React 19, TypeScript, Vite 7, Tailwind CSS v4, Lucide Icons
+- **Backend / Sunum**: Express 5 (`server.js`)
+- **Kimlik Doğrulama & Veritabanı**: Firebase Authentication (Google ile Giriş) & Cloud Firestore (`firestore.rules` + `firebase-blueprint.json`)
+
+## Yerel Geliştirme
 
 ```bash
-python3 -m http.server 8080
+# Bağımlılıkları kur
+bun install
+
+# Geliştirme sunucusunu başlat
+bun run dev
+
+# Tip kontrolü, derleme ve güvenlik kuralı lint
+npx tsc --noEmit
+bun run build
+npx eslint firestore.rules
+
+# Üretim sunucusunu çalıştır
+node server.js
 ```
-
-## Özelleştirme
-
-Sayfa içindeki **Düzenle** butonundan site adını, başlığını ve açıklamasını doğrudan tarayıcıda değiştirebilir, `+ Kart Ekle` ile kendi projelerini ekleyebilirsin. Tüm değişiklikler tarayıcının `localStorage` alanında saklanır.

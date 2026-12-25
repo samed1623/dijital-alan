@@ -1,0 +1,534 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection repos (ID: auto) -> name: string (1..60, ^[a-zA-Z0-9._-]+$), description: string (0..240), language: string (1..32), tags: list optional (<=6 unique strings <=32), visibility: 'public'|'private', isPublic: bool (== visibility=='public'), defaultBranch: string (1..32), readme: string (0..12000), forkedFrom: string optional (0..120), ownerId: string (immutable, 1..128), ownerName: string (immutable, 1..60), ownerPhoto: string optional (0..512, '' or http/https URL), createdAt: string (immutable, 1..40), updatedAt: string (1..40)
+// - Collection files (ID: auto) -> repoId: string (immutable, 1..80, parent repo owned by caller), ownerId: string (immutable, 1..128), repoIsPublic: bool (immutable, matches parent repo), path: string (immutable, 1..120, ^[a-zA-Z0-9._/-]+$), content: string (0..25000), language: string (1..32), commitMessage: string (1..140), updatedAt: string (1..40)
+// - Collection commits (ID: auto, immutable) -> repoId: string (1..80), ownerId: string (1..128), authorName: string (1..60), repoIsPublic: bool (matches parent repo), sha: string (^[a-f0-9]{7,12}$), message: string (1..160), filePath: string (1..120), additions: int (0..100000), deletions: int (0..100000), diffPatch: string optional (0..8000), createdAt: string (1..40)
+// - Collection issues (ID: auto) -> repoId: string (immutable, 1..80), repoOwnerId: string (immutable, matches parent repo owner), ownerId: string (immutable, 1..128), authorName: string (immutable, 1..60), repoIsPublic: bool (immutable, matches parent repo), title: string (1..120), body: string (0..4000), label: 'bug'|'ozellik'|'tasarim'|'soru', status: 'open'|'closed' ('open' on create), createdAt: string (immutable, 1..40)
+// - Collection issue_comments (ID: auto, immutable) -> issueId: string (1..80, parent issue exists and matches repoId/repoOwnerId/repoIsPublic), repoId: string (1..80), repoOwnerId: string (1..128), ownerId: string (1..128), authorName: string (1..60), repoIsPublic: bool, body: string (1..2000), createdAt: string (1..40)
+// - Collection releases (ID: auto, immutable) -> repoId: string (1..80, parent repo owned by caller), ownerId: string (1..128), authorName: string (1..60), repoIsPublic: bool (matches parent repo), tagName: string (1..32, ^[a-zA-Z0-9._-]+$), title: string (1..100), notes: string (0..4000), prerelease: bool, createdAt: string (1..40)
+// - Collection stars (ID: {repoId}_{ownerId}, immutable) -> repoId: string (1..80), ownerId: string (1..128), repoIsPublic: bool (matches parent repo), createdAt: string (1..40)
+// - Collection snippets (ID: auto) -> title: string (1..90), description: string (0..240), code: string (1..15000), language: string (1..32), category: 'hook'|'api'|'css'|'veri'|'cli'|'algoritma', isPublic: bool, ownerId: string (immutable, 1..128), authorName: string (immutable, 1..60), createdAt: string (immutable, 1..40), updatedAt: string (1..40)
+// - Collection resources (ID: auto) -> title: string (1..90), url: http/https string (1..512), note: string (0..260), category: 'dokuman'|'kutuphane'|'arac'|'egitim'|'tasarim', isPublic: bool, ownerId: string (immutable, 1..128), authorName: string (immutable, 1..60), createdAt: string (1..40)
+// - Collection profiles (ID: {userId}, PII-free) -> uid: string (==userId, immutable), isPublic: bool, displayName: string (1..60), handle: string (1..40, ^[a-zA-Z0-9._-]+$), bio: string (0..240), location: string (0..60), websiteUrl: string ('' or http/https URL <=240), githubHandle: string (0..40), pinnedRepoIds: list (<=4 unique strings <=80), updatedAt: string (1..40)
+//
+// Access Matrix:
+// - repos -> get/list: public if isPublic==true else owner; create: authenticated (ownerId==uid); update: owner (immutable ownerId, ownerName, createdAt, isPublic, visibility, forkedFrom); delete: owner
+// - files -> get/list: public if repoIsPublic==true else owner; create: repo owner verified via parent get(); update: owner (immutable repoId, ownerId, repoIsPublic, path); delete: owner
+// - commits -> get/list: public if repoIsPublic==true else owner; create: repo owner verified via parent get(); update/delete: denied
+// - issues -> get/list: public if repoIsPublic==true else issue author or repo owner; create: authenticated on accessible parent repo; update: issue author (immutable FKs/attribution) or repo owner (status only); delete: issue author or repo owner
+// - issue_comments -> get/list: public if repoIsPublic==true else comment author or repo owner; create: authenticated on accessible parent issue verified via get(); update: denied; delete: comment author or repo owner
+// - releases -> get/list: public if repoIsPublic==true else owner; create: repo owner verified via parent get(); update: denied; delete: owner
+// - stars -> get/list: public if repoIsPublic==true else owner; create: authenticated with deterministic ID {repoId}_{uid} on accessible parent repo; update: denied; delete: star owner
+// - snippets -> get/list: public if isPublic==true else owner; create: authenticated (ownerId==uid); update: owner (immutable ownerId, authorName, createdAt); delete: owner
+// - resources -> get/list: public if isPublic==true else owner; create: authenticated (ownerId==uid); update: owner (immutable ownerId, authorName, createdAt); delete: owner
+// - profiles -> get/list: public if isPublic==true else owner; create/update: owner (uid==userId==auth.uid); delete: owner
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidUrl(url, maxLen) {
+      return url is string && url.size() <= maxLen && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidTag(tag) {
+      return isNonEmptyString(tag, 32);
+    }
+
+    function isValidTagList(tags) {
+      return tags is list
+        && tags.size() <= 6
+        && tags.toSet().size() == tags.size()
+        && (tags.size() < 1 || isValidTag(tags[0]))
+        && (tags.size() < 2 || isValidTag(tags[1]))
+        && (tags.size() < 3 || isValidTag(tags[2]))
+        && (tags.size() < 4 || isValidTag(tags[3]))
+        && (tags.size() < 5 || isValidTag(tags[4]))
+        && (tags.size() < 6 || isValidTag(tags[5]));
+    }
+
+    function isValidPinnedList(ids) {
+      return ids is list
+        && ids.size() <= 4
+        && ids.toSet().size() == ids.size()
+        && (ids.size() < 1 || isNonEmptyString(ids[0], 80))
+        && (ids.size() < 2 || isNonEmptyString(ids[1], 80))
+        && (ids.size() < 3 || isNonEmptyString(ids[2], 80))
+        && (ids.size() < 4 || isNonEmptyString(ids[3], 80));
+    }
+
+    function repoExistsAndMatchesOwner(repoId, uid, expectedPublic) {
+      return exists(/databases/$(database)/documents/repos/$(repoId))
+        && get(/databases/$(database)/documents/repos/$(repoId)).data.ownerId == uid
+        && get(/databases/$(database)/documents/repos/$(repoId)).data.isPublic == expectedPublic;
+    }
+
+    function canAccessRepoForIssue(repoId, expectedRepoOwnerId, expectedPublic) {
+      return exists(/databases/$(database)/documents/repos/$(repoId))
+        && get(/databases/$(database)/documents/repos/$(repoId)).data.ownerId == expectedRepoOwnerId
+        && get(/databases/$(database)/documents/repos/$(repoId)).data.isPublic == expectedPublic
+        && (
+          get(/databases/$(database)/documents/repos/$(repoId)).data.isPublic == true
+          || get(/databases/$(database)/documents/repos/$(repoId)).data.ownerId == request.auth.uid
+        );
+    }
+
+    function canCommentOnIssue(issueId, expectedRepoId, expectedRepoOwnerId, expectedPublic) {
+      return exists(/databases/$(database)/documents/issues/$(issueId))
+        && get(/databases/$(database)/documents/issues/$(issueId)).data.repoId == expectedRepoId
+        && get(/databases/$(database)/documents/issues/$(issueId)).data.repoOwnerId == expectedRepoOwnerId
+        && get(/databases/$(database)/documents/issues/$(issueId)).data.repoIsPublic == expectedPublic
+        && (
+          get(/databases/$(database)/documents/issues/$(issueId)).data.repoIsPublic == true
+          || get(/databases/$(database)/documents/issues/$(issueId)).data.repoOwnerId == request.auth.uid
+          || get(/databases/$(database)/documents/issues/$(issueId)).data.ownerId == request.auth.uid
+        );
+    }
+
+    function canStarRepo(repoId, expectedPublic) {
+      return exists(/databases/$(database)/documents/repos/$(repoId))
+        && get(/databases/$(database)/documents/repos/$(repoId)).data.isPublic == expectedPublic
+        && (
+          get(/databases/$(database)/documents/repos/$(repoId)).data.isPublic == true
+          || get(/databases/$(database)/documents/repos/$(repoId)).data.ownerId == request.auth.uid
+        );
+    }
+
+    function isValidRepo(data) {
+      return data.keys().hasAll([
+          'name', 'description', 'language', 'visibility', 'isPublic',
+          'defaultBranch', 'readme', 'ownerId', 'ownerName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'description', 'language', 'tags', 'visibility', 'isPublic',
+          'defaultBranch', 'readme', 'forkedFrom', 'ownerId', 'ownerName', 'ownerPhoto', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.name, 60)
+        && data.name.matches("^[a-zA-Z0-9._-]+$")
+        && isBoundedString(data.description, 240)
+        && isNonEmptyString(data.language, 32)
+        && (!('tags' in data) || isValidTagList(data.tags))
+        && data.visibility is string
+        && (data.visibility == 'public' || data.visibility == 'private')
+        && data.isPublic is bool
+        && data.isPublic == (data.visibility == 'public')
+        && isNonEmptyString(data.defaultBranch, 32)
+        && data.defaultBranch.matches("^[a-zA-Z0-9._/-]+$")
+        && isBoundedString(data.readme, 12000)
+        && (!('forkedFrom' in data) || isBoundedString(data.forkedFrom, 120))
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.ownerName, 60)
+        && (!('ownerPhoto' in data) || (data.ownerPhoto is string && (data.ownerPhoto == '' || isValidUrl(data.ownerPhoto, 512))))
+        && isNonEmptyString(data.createdAt, 40)
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidRepoFile(data) {
+      return data.keys().hasAll([
+          'repoId', 'ownerId', 'repoIsPublic', 'path', 'content',
+          'language', 'commitMessage', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'repoId', 'ownerId', 'repoIsPublic', 'path', 'content',
+          'language', 'commitMessage', 'updatedAt'
+        ])
+        && isNonEmptyString(data.repoId, 80)
+        && isNonEmptyString(data.ownerId, 128)
+        && data.repoIsPublic is bool
+        && isNonEmptyString(data.path, 120)
+        && data.path.matches("^[a-zA-Z0-9._/-]+$")
+        && isBoundedString(data.content, 25000)
+        && isNonEmptyString(data.language, 32)
+        && isNonEmptyString(data.commitMessage, 140)
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidCommit(data) {
+      return data.keys().hasAll([
+          'repoId', 'ownerId', 'authorName', 'repoIsPublic', 'sha',
+          'message', 'filePath', 'additions', 'deletions', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'repoId', 'ownerId', 'authorName', 'repoIsPublic', 'sha',
+          'message', 'filePath', 'additions', 'deletions', 'diffPatch', 'createdAt'
+        ])
+        && isNonEmptyString(data.repoId, 80)
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.authorName, 60)
+        && data.repoIsPublic is bool
+        && isNonEmptyString(data.sha, 12)
+        && data.sha.matches("^[a-f0-9]{7,12}$")
+        && isNonEmptyString(data.message, 160)
+        && isNonEmptyString(data.filePath, 120)
+        && data.additions is int && data.additions >= 0 && data.additions <= 100000
+        && data.deletions is int && data.deletions >= 0 && data.deletions <= 100000
+        && (!('diffPatch' in data) || isBoundedString(data.diffPatch, 8000))
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    function isValidIssue(data) {
+      return data.keys().hasAll([
+          'repoId', 'repoOwnerId', 'ownerId', 'authorName', 'repoIsPublic',
+          'title', 'body', 'label', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'repoId', 'repoOwnerId', 'ownerId', 'authorName', 'repoIsPublic',
+          'title', 'body', 'label', 'status', 'createdAt'
+        ])
+        && isNonEmptyString(data.repoId, 80)
+        && isNonEmptyString(data.repoOwnerId, 128)
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.authorName, 60)
+        && data.repoIsPublic is bool
+        && isNonEmptyString(data.title, 120)
+        && isBoundedString(data.body, 4000)
+        && data.label is string
+        && (data.label == 'bug' || data.label == 'ozellik' || data.label == 'tasarim' || data.label == 'soru')
+        && data.status is string
+        && (data.status == 'open' || data.status == 'closed')
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    function isValidIssueComment(data) {
+      return data.keys().hasAll([
+          'issueId', 'repoId', 'repoOwnerId', 'ownerId', 'authorName',
+          'repoIsPublic', 'body', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'issueId', 'repoId', 'repoOwnerId', 'ownerId', 'authorName',
+          'repoIsPublic', 'body', 'createdAt'
+        ])
+        && isNonEmptyString(data.issueId, 80)
+        && isNonEmptyString(data.repoId, 80)
+        && isNonEmptyString(data.repoOwnerId, 128)
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.authorName, 60)
+        && data.repoIsPublic is bool
+        && isNonEmptyString(data.body, 2000)
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    function isValidRelease(data) {
+      return data.keys().hasAll([
+          'repoId', 'ownerId', 'authorName', 'repoIsPublic', 'tagName',
+          'title', 'notes', 'prerelease', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'repoId', 'ownerId', 'authorName', 'repoIsPublic', 'tagName',
+          'title', 'notes', 'prerelease', 'createdAt'
+        ])
+        && isNonEmptyString(data.repoId, 80)
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.authorName, 60)
+        && data.repoIsPublic is bool
+        && isNonEmptyString(data.tagName, 32)
+        && data.tagName.matches("^[a-zA-Z0-9._-]+$")
+        && isNonEmptyString(data.title, 100)
+        && isBoundedString(data.notes, 4000)
+        && data.prerelease is bool
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    function isValidStar(data) {
+      return data.keys().hasAll(['repoId', 'ownerId', 'repoIsPublic', 'createdAt'])
+        && data.keys().hasOnly(['repoId', 'ownerId', 'repoIsPublic', 'createdAt'])
+        && isNonEmptyString(data.repoId, 80)
+        && isNonEmptyString(data.ownerId, 128)
+        && data.repoIsPublic is bool
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    function isValidSnippet(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'code', 'language', 'category',
+          'isPublic', 'ownerId', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'code', 'language', 'category',
+          'isPublic', 'ownerId', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.title, 90)
+        && isBoundedString(data.description, 240)
+        && isNonEmptyString(data.code, 15000)
+        && isNonEmptyString(data.language, 32)
+        && data.category is string
+        && (
+          data.category == 'hook'
+          || data.category == 'api'
+          || data.category == 'css'
+          || data.category == 'veri'
+          || data.category == 'cli'
+          || data.category == 'algoritma'
+        )
+        && data.isPublic is bool
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.authorName, 60)
+        && isNonEmptyString(data.createdAt, 40)
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    function isValidResource(data) {
+      return data.keys().hasAll([
+          'title', 'url', 'note', 'category', 'isPublic',
+          'ownerId', 'authorName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'url', 'note', 'category', 'isPublic',
+          'ownerId', 'authorName', 'createdAt'
+        ])
+        && isNonEmptyString(data.title, 90)
+        && isValidUrl(data.url, 512)
+        && isBoundedString(data.note, 260)
+        && data.category is string
+        && (
+          data.category == 'dokuman'
+          || data.category == 'kutuphane'
+          || data.category == 'arac'
+          || data.category == 'egitim'
+          || data.category == 'tasarim'
+        )
+        && data.isPublic is bool
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.authorName, 60)
+        && isNonEmptyString(data.createdAt, 40);
+    }
+
+    function isValidProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'isPublic', 'displayName', 'handle', 'bio', 'location',
+          'websiteUrl', 'githubHandle', 'pinnedRepoIds', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'isPublic', 'displayName', 'handle', 'bio', 'location',
+          'websiteUrl', 'githubHandle', 'pinnedRepoIds', 'updatedAt'
+        ])
+        && isNonEmptyString(data.uid, 128)
+        && data.isPublic is bool
+        && isNonEmptyString(data.displayName, 60)
+        && isNonEmptyString(data.handle, 40)
+        && data.handle.matches("^[a-zA-Z0-9._-]+$")
+        && isBoundedString(data.bio, 240)
+        && isBoundedString(data.location, 60)
+        && (data.websiteUrl == '' || isValidUrl(data.websiteUrl, 240))
+        && isBoundedString(data.githubHandle, 40)
+        && isValidPinnedList(data.pinnedRepoIds)
+        && isNonEmptyString(data.updatedAt, 40);
+    }
+
+    match /repos/{repoId} {
+      allow get, list: if resource.data.isPublic == true
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidRepo(request.resource.data);
+
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidRepo(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'ownerName', 'createdAt', 'isPublic', 'visibility', 'forkedFrom']);
+
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /files/{fileId} {
+      allow get, list: if resource.data.repoIsPublic == true
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidRepoFile(request.resource.data)
+        && repoExistsAndMatchesOwner(
+          request.resource.data.repoId,
+          request.auth.uid,
+          request.resource.data.repoIsPublic
+        );
+
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidRepoFile(request.resource.data)
+        && areImmutableFieldsUnchanged(['repoId', 'ownerId', 'repoIsPublic', 'path']);
+
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /commits/{commitId} {
+      allow get, list: if resource.data.repoIsPublic == true
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidCommit(request.resource.data)
+        && repoExistsAndMatchesOwner(
+          request.resource.data.repoId,
+          request.auth.uid,
+          request.resource.data.repoIsPublic
+        );
+
+      allow update, delete: if false;
+    }
+
+    match /issues/{issueId} {
+      allow get, list: if resource.data.repoIsPublic == true
+        || (
+          isAuthenticated()
+          && (resource.data.repoOwnerId == request.auth.uid || resource.data.ownerId == request.auth.uid)
+        );
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && isValidIssue(request.resource.data)
+        && canAccessRepoForIssue(
+          request.resource.data.repoId,
+          request.resource.data.repoOwnerId,
+          request.resource.data.repoIsPublic
+        );
+
+      allow update: if isAuthenticated()
+        && isValidIssue(request.resource.data)
+        && areImmutableFieldsUnchanged(['repoId', 'repoOwnerId', 'ownerId', 'authorName', 'repoIsPublic', 'createdAt'])
+        && (
+          resource.data.ownerId == request.auth.uid
+          || (
+            resource.data.repoOwnerId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          )
+        );
+
+      allow delete: if isAuthenticated()
+        && (resource.data.ownerId == request.auth.uid || resource.data.repoOwnerId == request.auth.uid);
+    }
+
+    match /issue_comments/{commentId} {
+      allow get, list: if resource.data.repoIsPublic == true
+        || (
+          isAuthenticated()
+          && (resource.data.repoOwnerId == request.auth.uid || resource.data.ownerId == request.auth.uid)
+        );
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidIssueComment(request.resource.data)
+        && canCommentOnIssue(
+          request.resource.data.issueId,
+          request.resource.data.repoId,
+          request.resource.data.repoOwnerId,
+          request.resource.data.repoIsPublic
+        );
+
+      allow update: if false;
+
+      allow delete: if isAuthenticated()
+        && (resource.data.ownerId == request.auth.uid || resource.data.repoOwnerId == request.auth.uid);
+    }
+
+    match /releases/{releaseId} {
+      allow get, list: if resource.data.repoIsPublic == true
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidRelease(request.resource.data)
+        && repoExistsAndMatchesOwner(
+          request.resource.data.repoId,
+          request.auth.uid,
+          request.resource.data.repoIsPublic
+        );
+
+      allow update: if false;
+
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /stars/{starId} {
+      allow get, list: if resource.data.repoIsPublic == true
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && starId == request.resource.data.repoId + '_' + request.auth.uid
+        && isValidStar(request.resource.data)
+        && canStarRepo(request.resource.data.repoId, request.resource.data.repoIsPublic);
+
+      allow update: if false;
+
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /snippets/{snippetId} {
+      allow get, list: if resource.data.isPublic == true
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidSnippet(request.resource.data);
+
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidSnippet(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'authorName', 'createdAt']);
+
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /resources/{resourceId} {
+      allow get, list: if resource.data.isPublic == true
+        || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidResource(request.resource.data);
+
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && isValidResource(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'authorName', 'createdAt']);
+
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /profiles/{userId} {
+      allow get, list: if resource.data.isPublic == true || isOwner(userId);
+
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && isValidProfile(request.resource.data);
+
+      allow update: if isOwner(userId)
+        && isValidProfile(request.resource.data)
+        && areImmutableFieldsUnchanged(['uid']);
+
+      allow delete: if isOwner(userId);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

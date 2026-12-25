@@ -1,0 +1,228 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="dark"] {
+  --bg: #0D1117;
+  --surface: #161B22;
+  --surface-2: #1F2630;
+  --border: #2D3540;
+  --border-strong: #3D4754;
+  --fg: #F0F6FC;
+  --muted: #8B949E;
+  --accent: #3FB950;
+  --accent-fg: #08130B;
+  --link: #58A6FF;
+  --star: #E3B341;
+  --danger: #F85149;
+  --heat-0: #1B212A;
+  --heat-1: #0E4429;
+  --heat-2: #006D32;
+  --heat-3: #26A641;
+  --heat-4: #39D353;
+}
+
+[data-theme="light"] {
+  --bg: #F6F8FA;
+  --surface: #FFFFFF;
+  --surface-2: #EFF2F6;
+  --border: #D8DEE4;
+  --border-strong: #BBC4CE;
+  --fg: #1F2328;
+  --muted: #656D76;
+  --accent: #1F883D;
+  --accent-fg: #FFFFFF;
+  --link: #0969DA;
+  --star: #BF8700;
+  --danger: #CF222E;
+  --heat-0: #EBEDF0;
+  --heat-1: #9BE9A8;
+  --heat-2: #40C463;
+  --heat-3: #30A14E;
+  --heat-4: #216E39;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  transition: background-color 260ms ease, color 260ms ease;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+/* Choreographed spring entrance */
+@keyframes springIn {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-spring {
+  animation: springIn 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Contribution square cascade */
+@keyframes heatCellPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.heat-cell {
+  animation: heatCellPop 360ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  transition: transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 160ms ease;
+}
+.heat-cell:hover,
+.heat-cell:active {
+  transform: scale(1.28);
+  z-index: 2;
+}
+
+/* Spring button micro-physics */
+.btn-spring {
+  transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1),
+              background-color 180ms ease,
+              border-color 180ms ease,
+              opacity 160ms ease;
+}
+.btn-spring:active {
+  transform: scale(0.95);
+}
+
+/* Repo Card 3D sheen & hover lift */
+.repo-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 200ms ease,
+              box-shadow 240ms ease;
+}
+.repo-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, 50%),
+    color-mix(in srgb, var(--fg) 7%, transparent),
+    transparent 70%
+  );
+  transition: opacity 220ms ease;
+}
+.repo-card:hover::after {
+  opacity: 1;
+}
+.repo-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+}
+.repo-card:active {
+  transform: scale(0.985);
+}
+
+/* Star pop burst */
+@keyframes starBurst {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.38) rotate(14deg); }
+  75% { transform: scale(0.92) rotate(-6deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+.star-pop {
+  animation: starBurst 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* Smooth modal / bottom-sheet animations */
+@keyframes backdropFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(36px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.modal-backdrop {
+  animation: backdropFade 200ms ease both;
+}
+.modal-panel {
+  animation: sheetSlideUp 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Sliding tab indicator */
+.tab-slider {
+  transition: transform 300ms cubic-bezier(0.34, 1.35, 0.64, 1), width 260ms ease;
+}
+
+/* Commit node glow */
+@keyframes nodeBreath {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent); }
+}
+.commit-node-latest {
+  animation: nodeBreath 2.4s ease-in-out infinite;
+}
+
+/* Toast slide */
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+.toast-anim {
+  animation: toastIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Subtle skeleton shimmer */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s infinite linear;
+}
+
+/* Custom slim scrollbar for code viewer */
+.code-scroll::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+.code-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
