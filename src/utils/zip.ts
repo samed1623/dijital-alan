@@ -26,6 +26,23 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+function entryContentToBytes(content: string, encoder: TextEncoder): Uint8Array {
+  const match = content.match(/^data:[^;]+;base64,([A-Za-z0-9+/=]+)$/);
+  if (match) {
+    try {
+      const bin = atob(match[1]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      return bytes;
+    } catch {
+      // fall back to UTF-8 text if malformed
+    }
+  }
+  return encoder.encode(content);
+}
+
 export function buildZipBlob(entries: ZipEntryInput[]): Blob {
   const encoder = new TextEncoder();
   const localParts: Uint8Array[] = [];
@@ -45,7 +62,7 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
   for (const entry of entries) {
     const cleanPath = entry.path.replace(/^\/+/, '');
     const nameBytes = encoder.encode(cleanPath);
-    const dataBytes = encoder.encode(entry.content);
+    const dataBytes = entryContentToBytes(entry.content, encoder);
     const crc = crc32(dataBytes);
     const size = dataBytes.length;
 

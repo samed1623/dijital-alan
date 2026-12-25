@@ -335,7 +335,7 @@ export function CreateFileModal({
             id="file-path"
             type="text"
             required
-            maxLength={120}
+            maxLength={200}
             value={path}
             onChange={(e) => setPath(e.target.value)}
             placeholder="src/main.ts"
@@ -351,7 +351,7 @@ export function CreateFileModal({
             id="file-code"
             rows={8}
             required
-            maxLength={25000}
+            maxLength={440000}
             spellCheck={false}
             value={content}
             onChange={(e) => setContent(e.target.value)}

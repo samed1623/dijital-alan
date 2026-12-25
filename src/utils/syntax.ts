@@ -58,14 +58,45 @@ export function detectLanguageFromPath(path: string): string {
   if (lower.endsWith('.js') || lower.endsWith('.jsx') || lower.endsWith('.mjs'))
     return 'JavaScript';
   if (lower.endsWith('.py')) return 'Python';
-  if (lower.endsWith('.html') || lower.endsWith('.css')) return 'HTML/CSS';
+  if (
+    lower.endsWith('.html') ||
+    lower.endsWith('.htm') ||
+    lower.endsWith('.css') ||
+    lower.endsWith('.scss') ||
+    lower.endsWith('.less')
+  )
+    return 'HTML/CSS';
+  if (lower.endsWith('.php') || lower.endsWith('.phtml')) return 'PHP';
+  if (lower.endsWith('.xml') || lower.endsWith('.svg')) return 'XML';
+  if (lower.endsWith('.tpl') || lower.endsWith('.twig')) return 'Template';
+  if (lower.endsWith('.json')) return 'JSON';
+  if (lower.endsWith('.yml') || lower.endsWith('.yaml') || lower.endsWith('.toml') || lower.endsWith('.ini'))
+    return 'Config';
+  if (
+    lower.endsWith('.png') ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') ||
+    lower.endsWith('.gif') ||
+    lower.endsWith('.webp') ||
+    lower.endsWith('.ico') ||
+    lower.endsWith('.bmp')
+  )
+    return 'Görsel';
+  if (
+    lower.endsWith('.woff') ||
+    lower.endsWith('.woff2') ||
+    lower.endsWith('.ttf') ||
+    lower.endsWith('.otf') ||
+    lower.endsWith('.eot')
+  )
+    return 'Font';
   if (lower.endsWith('.kt') || lower.endsWith('.kts')) return 'Kotlin';
   if (lower.endsWith('.go')) return 'Go';
   if (lower.endsWith('.rs')) return 'Rust';
   if (lower.endsWith('.sh') || lower.endsWith('.bash')) return 'Bash';
   if (lower.endsWith('.sql')) return 'SQL';
   if (lower.endsWith('.md')) return 'Markdown';
-  return 'JavaScript';
+  return 'Metin';
 }
 
 export function generateShortSha(): string {

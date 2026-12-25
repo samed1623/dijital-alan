@@ -100,6 +100,7 @@ import {
   setSoundEnabled
 } from './utils/sound';
 import { downloadRepoAsZip } from './utils/zip';
+import { prepareUploadedFiles } from './utils/unzip';
 import { decodeLabShare } from './utils/labShare';
 import { HeroWave } from './components/HeroWave';
 import { ContributionGraph } from './components/ContributionGraph';
@@ -224,6 +225,8 @@ export default function App() {
   const [showNewResource, setShowNewResource] = useState(false);
   const [codeShotPayload, setCodeShotPayload] = useState<CodeShotPayload | null>(null);
   const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<string>('');
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [mergingPrId, setMergingPrId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [forking, setForking] = useState(false);
@@ -245,6 +248,7 @@ export default function App() {
 
   const toastTimerRef = useRef<number | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const tabBarRef = useRef<HTMLDivElement | null>(null);
   const tabIndicatorRef = useRef<HTMLDivElement | null>(null);
   const bottomNavRef = useRef<HTMLDivElement | null>(null);
@@ -1886,44 +1890,50 @@ export default function App() {
     }
   };
 
-  // Upload local files from mobile/desktop directly into selected repo
-  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
+  // Upload local files, entire folders, or .zip archives (e.g. MyBB themes) directly into selected repo
+  const processIncomingFiles = async (fileList: FileList | File[]) => {
     if (!fileList || fileList.length === 0 || !selectedRepo) return;
     const activeUser = await ensureSignedIn();
     if (!activeUser || activeUser.uid !== selectedRepo.ownerId) {
       notify('Sadece repo sahibi dosya yükleyebilir');
-      e.target.value = '';
       return;
     }
 
     setUploadingFiles(true);
+    setUploadProgress('Dosyalar ve ZIP arşivi hazırlanıyor...');
     let uploadedCount = 0;
+    let totalAdditions = 0;
+    let totalDeletions = 0;
     const now = new Date().toISOString();
 
     try {
-      const items = Array.from(fileList).slice(0, 6);
-      for (const f of items) {
-        if (f.size > 24000) {
-          notify(`${f.name} 24KB sınırını aştı, atlandı`);
-          continue;
-        }
-        const safeName =
-          f.name
-            .replace(/[^a-zA-Z0-9._-]/g, '-')
-            .replace(/^-+/, '')
-            .slice(0, 100) || `dosya-${Date.now()}.txt`;
-        const content = (await f.text()).slice(0, 24500);
-        const lang = detectLanguageFromPath(safeName);
-        const existing = repoFiles.find((rf) => rf.path === safeName);
-        const diff = computeLineDiff(existing?.content || '', content);
-        const msg = existing
-          ? `${safeName} cihazdan güncellendi`
-          : `${safeName} cihazdan yüklendi`;
+      const { files: prepared, skipped, sourceLabel } = await prepareUploadedFiles(fileList);
+
+      if (prepared.length === 0) {
+        const reason = skipped[0]
+          ? `${skipped[0].name}: ${skipped[0].reason}`
+          : 'Yüklenecek uygun dosya bulunamadı';
+        notify(reason);
+        return;
+      }
+
+      const bulkMode = prepared.length > 3;
+      const existingByPath = new Map(repoFiles.map((rf) => [rf.path, rf]));
+
+      for (let i = 0; i < prepared.length; i++) {
+        const item = prepared[i];
+        setUploadProgress(`Yükleniyor (${i + 1}/${prepared.length}): ${item.path}`);
+        const lang = detectLanguageFromPath(item.path);
+        const existing = existingByPath.get(item.path);
+        const msg = (
+          existing
+            ? `${item.path} güncellendi`
+            : `${item.path} yüklendi`
+        ).slice(0, 140);
 
         if (existing) {
           await updateDoc(doc(db, 'files', existing.id), {
-            content,
+            content: item.content,
             commitMessage: msg,
             updatedAt: now
           });
@@ -1932,40 +1942,78 @@ export default function App() {
             repoId: selectedRepo.id,
             ownerId: activeUser.uid,
             repoIsPublic: selectedRepo.isPublic,
-            path: safeName,
-            content,
+            path: item.path,
+            content: item.content,
             language: lang,
             commitMessage: msg,
             updatedAt: now
           });
         }
 
-        await addDoc(collection(db, 'commits'), {
-          repoId: selectedRepo.id,
-          ownerId: activeUser.uid,
-          authorName: getDisplayHandle(activeUser),
-          repoIsPublic: selectedRepo.isPublic,
-          sha: generateShortSha(),
-          message: msg,
-          filePath: safeName,
-          additions: diff.additions,
-          deletions: diff.deletions,
-          diffPatch: diff.patch,
-          createdAt: now
-        });
+        if (!bulkMode) {
+          const diff = item.isBinary
+            ? { additions: 1, deletions: existing ? 1 : 0, patch: '' }
+            : computeLineDiff(existing?.content || '', item.content);
+          await addDoc(collection(db, 'commits'), {
+            repoId: selectedRepo.id,
+            ownerId: activeUser.uid,
+            authorName: getDisplayHandle(activeUser),
+            repoIsPublic: selectedRepo.isPublic,
+            sha: generateShortSha(),
+            message: msg,
+            filePath: item.path,
+            additions: diff.additions,
+            deletions: diff.deletions,
+            diffPatch: diff.patch,
+            createdAt: now
+          });
+        } else {
+          totalAdditions += item.isBinary ? 1 : Math.min(2000, item.content.split('\n').length);
+          if (existing) totalDeletions += 1;
+        }
         uploadedCount++;
       }
 
       if (uploadedCount > 0) {
+        if (bulkMode) {
+          const summaryMsg = `${sourceLabel} yüklendi (${uploadedCount} dosya)`.slice(0, 155);
+          await addDoc(collection(db, 'commits'), {
+            repoId: selectedRepo.id,
+            ownerId: activeUser.uid,
+            authorName: getDisplayHandle(activeUser),
+            repoIsPublic: selectedRepo.isPublic,
+            sha: generateShortSha(),
+            message: summaryMsg,
+            filePath: prepared[0].path,
+            additions: Math.min(100000, totalAdditions),
+            deletions: Math.min(100000, totalDeletions),
+            createdAt: now
+          });
+        }
+
         await updateDoc(doc(db, 'repos', selectedRepo.id), { updatedAt: now });
         playCommitSuccess();
-        notify(`${uploadedCount} dosya repoya yüklendi!`);
+        if (skipped.length > 0) {
+          notify(`${uploadedCount} dosya yüklendi (${skipped.length} dosya sınır/tür nedeniyle atlandı)`);
+        } else {
+          notify(`${uploadedCount} dosya repoya yüklendi!`);
+        }
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'files');
       setErrorBanner('Dosya yükleme sırasında hata oluştu.');
     } finally {
       setUploadingFiles(false);
+      setUploadProgress('');
+    }
+  };
+
+  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    try {
+      await processIncomingFiles(fileList);
+    } finally {
       e.target.value = '';
     }
   };
@@ -3114,18 +3162,48 @@ export default function App() {
                     onCodeShot={setCodeShotPayload}
                   />
                 ) : (
-                  <div className="space-y-3">
+                  <div
+                    className={`space-y-3 rounded-2xl transition-all ${
+                      isDraggingFiles
+                        ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg)]'
+                        : ''
+                    }`}
+                    onDragOver={(e) => {
+                      if (!isSelectedRepoOwner) return;
+                      e.preventDefault();
+                      setIsDraggingFiles(true);
+                    }}
+                    onDragLeave={() => setIsDraggingFiles(false)}
+                    onDrop={(e) => {
+                      if (!isSelectedRepoOwner) return;
+                      e.preventDefault();
+                      setIsDraggingFiles(false);
+                      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                        void processIncomingFiles(e.dataTransfer.files);
+                      }
+                    }}
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5">
                       <span className="text-xs font-medium text-[var(--muted)]">
                         Dosya Ağacı ({repoFiles.length})
                       </span>
                       {isSelectedRepoOwner && (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <input
                             ref={uploadInputRef}
                             type="file"
                             multiple
-                            accept=".ts,.tsx,.js,.jsx,.mjs,.py,.html,.css,.json,.md,.sh,.sql,.go,.rs,.kt,.txt,.yml,.yaml,.toml,.xml,.svg"
+                            onChange={handleUploadFiles}
+                            className="hidden"
+                          />
+                          <input
+                            ref={folderInputRef}
+                            type="file"
+                            multiple
+                            {...({
+                              webkitdirectory: '',
+                              directory: ''
+                            } as Record<string, string>)}
                             onChange={handleUploadFiles}
                             className="hidden"
                           />
@@ -3137,9 +3215,23 @@ export default function App() {
                               uploadInputRef.current?.click();
                             }}
                             className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--fg)] disabled:opacity-60"
+                            title="Tüm dosya türleri (XML, PHP, HTML, CSS, JS, PNG...) veya komple .zip tema arşivi yükle"
                           >
                             <Upload className="h-3.5 w-3.5 text-[var(--link)]" />
-                            <span>{uploadingFiles ? 'Yükleniyor...' : 'Yükle'}</span>
+                            <span>{uploadingFiles ? 'Yükleniyor...' : 'Dosya / ZIP'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={uploadingFiles}
+                            onClick={() => {
+                              playTap(560);
+                              folderInputRef.current?.click();
+                            }}
+                            className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--fg)] disabled:opacity-60"
+                            title="Alt klasörleriyle birlikte komple klasör yükle"
+                          >
+                            <FolderArchive className="h-3.5 w-3.5 text-[var(--star)]" />
+                            <span>Klasör</span>
                           </button>
                           <button
                             type="button"
@@ -3156,25 +3248,44 @@ export default function App() {
                       )}
                     </div>
 
+                    {uploadingFiles && uploadProgress && (
+                      <div className="flex items-center gap-2 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3.5 py-2 text-xs text-[var(--accent)] mono">
+                        <span className="h-2 w-2 rounded-full bg-[var(--accent)] animate-pulse shrink-0" />
+                        <span className="truncate">{uploadProgress}</span>
+                      </div>
+                    )}
+
                     {repoFiles.length === 0 ? (
-                      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-xs text-[var(--muted)] space-y-2">
-                        <p>Bu repoda henüz kod dosyası yok.</p>
+                      <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-8 text-center text-xs text-[var(--muted)] space-y-3">
+                        <p className="m-0">
+                          Bu repoda henüz dosya yok. Tek tek dosya, komple <strong>.zip tema paketi</strong> (MyBB / WordPress / Web) veya klasör yükleyebilirsin.
+                        </p>
                         {isSelectedRepoOwner && (
                           <div className="flex flex-wrap justify-center gap-2">
                             <button
                               type="button"
-                              onClick={() => setShowNewFile(true)}
-                              className="btn-spring rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)]"
+                              disabled={uploadingFiles}
+                              onClick={() => uploadInputRef.current?.click()}
+                              className="btn-spring inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)]"
                             >
-                              + İlk Dosyayı Ekle
+                              <Upload className="h-3.5 w-3.5" />
+                              <span>Dosya / ZIP Yükle</span>
                             </button>
                             <button
                               type="button"
-                              onClick={() => uploadInputRef.current?.click()}
+                              disabled={uploadingFiles}
+                              onClick={() => folderInputRef.current?.click()}
                               className="btn-spring inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 py-2 text-xs font-semibold text-[var(--fg)]"
                             >
-                              <Upload className="h-3.5 w-3.5 text-[var(--link)]" />
-                              <span>Telefondan Yükle</span>
+                              <FolderArchive className="h-3.5 w-3.5 text-[var(--star)]" />
+                              <span>Klasör Yükle</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowNewFile(true)}
+                              className="btn-spring rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 py-2 text-xs font-semibold text-[var(--fg)]"
+                            >
+                              + Yeni Dosya
                             </button>
                           </div>
                         )}

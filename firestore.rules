@@ -2,11 +2,11 @@ rules_version = '2';
 
 // Assumed Data Model:
 // - Collection repos (ID: auto) -> name: string (1..60, ^[a-zA-Z0-9._-]+$), description: string (0..240), language: string (1..32), tags: list optional (<=6 unique strings <=32), visibility: 'public'|'private', isPublic: bool (== visibility=='public'), defaultBranch: string (1..32), readme: string (0..12000), forkedFrom: string optional (0..120), ownerId: string (immutable, 1..128), ownerName: string (immutable, 1..60), ownerPhoto: string optional (0..512, '' or http/https URL), createdAt: string (immutable, 1..40), updatedAt: string (1..40)
-// - Collection files (ID: auto) -> repoId: string (immutable, 1..80, parent repo owned by caller), ownerId: string (immutable, 1..128), repoIsPublic: bool (immutable, matches parent repo), path: string (immutable, 1..120, ^[a-zA-Z0-9._/-]+$), content: string (0..25000), language: string (1..32), commitMessage: string (1..140), updatedAt: string (1..40)
-// - Collection commits (ID: auto, immutable) -> repoId: string (1..80), ownerId: string (1..128), authorName: string (1..60), repoIsPublic: bool (matches parent repo), sha: string (^[a-f0-9]{7,12}$), message: string (1..160), filePath: string (1..120), additions: int (0..100000), deletions: int (0..100000), diffPatch: string optional (0..8000), createdAt: string (1..40)
+// - Collection files (ID: auto) -> repoId: string (immutable, 1..80, parent repo owned by caller), ownerId: string (immutable, 1..128), repoIsPublic: bool (immutable, matches parent repo), path: string (immutable, 1..200, ^[a-zA-Z0-9._/-]+$), content: string (0..450000), language: string (1..32), commitMessage: string (1..140), updatedAt: string (1..40)
+// - Collection commits (ID: auto, immutable) -> repoId: string (1..80), ownerId: string (1..128), authorName: string (1..60), repoIsPublic: bool (matches parent repo), sha: string (^[a-f0-9]{7,12}$), message: string (1..160), filePath: string (1..200), additions: int (0..100000), deletions: int (0..100000), diffPatch: string optional (0..8000), createdAt: string (1..40)
 // - Collection issues (ID: auto) -> repoId: string (immutable, 1..80), repoOwnerId: string (immutable, matches parent repo owner), ownerId: string (immutable, 1..128), authorName: string (immutable, 1..60), repoIsPublic: bool (immutable, matches parent repo), title: string (1..120), body: string (0..4000), label: 'bug'|'ozellik'|'tasarim'|'soru', status: 'open'|'closed' ('open' on create), createdAt: string (immutable, 1..40)
 // - Collection issue_comments (ID: auto, immutable) -> issueId: string (1..80, parent issue exists and matches repoId/repoOwnerId/repoIsPublic), repoId: string (1..80), repoOwnerId: string (1..128), ownerId: string (1..128), authorName: string (1..60), repoIsPublic: bool, body: string (1..2000), createdAt: string (1..40)
-// - Collection pull_requests (ID: auto) -> repoId: string (immutable, 1..80), repoOwnerId: string (immutable, matches parent repo), ownerId: string (immutable, 1..128), authorName: string (immutable, 1..60), repoIsPublic: bool (immutable, matches parent repo), title: string (1..120), description: string (0..2000), sourceBranch: string (immutable, 1..40, ^[a-zA-Z0-9._/-]+$), targetBranch: string (immutable, 1..40, ^[a-zA-Z0-9._/-]+$), filePath: string (immutable, 1..120, ^[a-zA-Z0-9._/-]+$), proposedContent: string (0..25000), diffPatch: string (0..8000), additions: int (0..100000), deletions: int (0..100000), status: 'open'|'merged'|'closed' ('open' on create), createdAt: string (immutable, 1..40), mergedAt: string (0..40, '' on create)
+// - Collection pull_requests (ID: auto) -> repoId: string (immutable, 1..80), repoOwnerId: string (immutable, matches parent repo), ownerId: string (immutable, 1..128), authorName: string (immutable, 1..60), repoIsPublic: bool (immutable, matches parent repo), title: string (1..120), description: string (0..2000), sourceBranch: string (immutable, 1..40, ^[a-zA-Z0-9._/-]+$), targetBranch: string (immutable, 1..40, ^[a-zA-Z0-9._/-]+$), filePath: string (immutable, 1..200, ^[a-zA-Z0-9._/-]+$), proposedContent: string (0..450000), diffPatch: string (0..8000), additions: int (0..100000), deletions: int (0..100000), status: 'open'|'merged'|'closed' ('open' on create), createdAt: string (immutable, 1..40), mergedAt: string (0..40, '' on create)
 // - Collection releases (ID: auto, immutable) -> repoId: string (1..80, parent repo owned by caller), ownerId: string (1..128), authorName: string (1..60), repoIsPublic: bool (matches parent repo), tagName: string (1..32, ^[a-zA-Z0-9._-]+$), title: string (1..100), notes: string (0..4000), prerelease: bool, createdAt: string (1..40)
 // - Collection stars (ID: {repoId}_{ownerId}, immutable) -> repoId: string (1..80), ownerId: string (1..128), repoIsPublic: bool (matches parent repo), createdAt: string (1..40)
 // - Collection snippets (ID: auto) -> title: string (1..90), description: string (0..240), code: string (1..15000), language: string (1..32), category: 'hook'|'api'|'css'|'veri'|'cli'|'algoritma', isPublic: bool, ownerId: string (immutable, 1..128), authorName: string (immutable, 1..60), createdAt: string (immutable, 1..40), updatedAt: string (1..40)
@@ -156,9 +156,9 @@ service cloud.firestore {
         && isNonEmptyString(data.repoId, 80)
         && isNonEmptyString(data.ownerId, 128)
         && data.repoIsPublic is bool
-        && isNonEmptyString(data.path, 120)
+        && isNonEmptyString(data.path, 200)
         && data.path.matches("^[a-zA-Z0-9._/-]+$")
-        && isBoundedString(data.content, 25000)
+        && isBoundedString(data.content, 450000)
         && isNonEmptyString(data.language, 32)
         && isNonEmptyString(data.commitMessage, 140)
         && isNonEmptyString(data.updatedAt, 40);
@@ -180,7 +180,7 @@ service cloud.firestore {
         && isNonEmptyString(data.sha, 12)
         && data.sha.matches("^[a-f0-9]{7,12}$")
         && isNonEmptyString(data.message, 160)
-        && isNonEmptyString(data.filePath, 120)
+        && isNonEmptyString(data.filePath, 200)
         && data.additions is int && data.additions >= 0 && data.additions <= 100000
         && data.deletions is int && data.deletions >= 0 && data.deletions <= 100000
         && (!('diffPatch' in data) || isBoundedString(data.diffPatch, 8000))
@@ -338,9 +338,9 @@ service cloud.firestore {
         && data.sourceBranch.matches("^[a-zA-Z0-9._/-]+$")
         && isNonEmptyString(data.targetBranch, 40)
         && data.targetBranch.matches("^[a-zA-Z0-9._/-]+$")
-        && isNonEmptyString(data.filePath, 120)
+        && isNonEmptyString(data.filePath, 200)
         && data.filePath.matches("^[a-zA-Z0-9._/-]+$")
-        && isBoundedString(data.proposedContent, 25000)
+        && isBoundedString(data.proposedContent, 450000)
         && isBoundedString(data.diffPatch, 8000)
         && data.additions is int && data.additions >= 0 && data.additions <= 100000
         && data.deletions is int && data.deletions >= 0 && data.deletions <= 100000

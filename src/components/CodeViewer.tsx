@@ -56,13 +56,26 @@ export function CodeViewer({
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const lines = file.content.split('\n');
+  const dataUriMatch = file.content.match(/^data:([^;]+);base64,([A-Za-z0-9+/=]+)$/);
+  const isBinaryAsset = Boolean(dataUriMatch);
+  const isImageAsset = Boolean(dataUriMatch && dataUriMatch[1].startsWith('image/'));
+  const lines = isBinaryAsset ? [] : file.content.split('\n');
+  const isHugeText = lines.length > 1200;
+  const approxKb = Math.max(
+    1,
+    Math.round(
+      isBinaryAsset && dataUriMatch
+        ? (dataUriMatch[2].length * 0.75) / 1024
+        : file.content.length / 1024
+    )
+  );
   const canRun =
-    file.language === 'JavaScript' ||
-    file.language === 'TypeScript' ||
-    file.language === 'Python' ||
-    file.language === 'HTML/CSS' ||
-    file.language === 'Markdown';
+    !isBinaryAsset &&
+    (file.language === 'JavaScript' ||
+      file.language === 'TypeScript' ||
+      file.language === 'Python' ||
+      file.language === 'HTML/CSS' ||
+      file.language === 'Markdown');
 
   const handleCopy = async () => {
     playTap(600);
@@ -77,11 +90,19 @@ export function CodeViewer({
 
   const handleDownload = () => {
     playTap(580);
-    const blob = new Blob([file.content], { type: 'text/plain;charset=utf-8' });
+    let blob: Blob;
+    if (dataUriMatch) {
+      const bin = atob(dataUriMatch[2]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      blob = new Blob([bytes], { type: dataUriMatch[1] });
+    } else {
+      blob = new Blob([file.content], { type: 'text/plain;charset=utf-8' });
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = file.path.split('/').pop() || 'code.txt';
+    a.download = file.path.split('/').pop() || 'dosya.txt';
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -121,8 +142,10 @@ export function CodeViewer({
               {file.path}
             </div>
             <div className="text-[11px] text-[var(--muted)] truncate">
-              {lines.length} satır · {file.language} ·{' '}
-              {formatRelativeTimeTr(file.updatedAt)}
+              {isBinaryAsset
+                ? `${approxKb} KB · ${dataUriMatch?.[1] || file.language}`
+                : `${lines.length} satır · ${approxKb} KB · ${file.language}`}{' '}
+              · {formatRelativeTimeTr(file.updatedAt)}
             </div>
           </div>
         </div>
@@ -154,23 +177,25 @@ export function CodeViewer({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="btn-spring inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--fg)]"
-          >
-            {copied ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
-                <span>Kopyalandı</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5 text-[var(--muted)]" />
-                <span>Kopyala</span>
-              </>
-            )}
-          </button>
+          {!isBinaryAsset && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="btn-spring inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--fg)]"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>Kopyalandı</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5 text-[var(--muted)]" />
+                  <span>Kopyala</span>
+                </>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
@@ -182,7 +207,7 @@ export function CodeViewer({
             <Download className="h-3.5 w-3.5" />
           </button>
 
-          {onCodeShot && !editing && (
+          {onCodeShot && !editing && !isBinaryAsset && !isHugeText && (
             <button
               type="button"
               onClick={() => {
@@ -203,19 +228,21 @@ export function CodeViewer({
 
           {canEdit && !editing && (
             <>
-              <button
-                type="button"
-                onClick={() => {
-                  playTap(560);
-                  setDraft(file.content);
-                  setCommitMsg(`${file.path} güncellendi`);
-                  setEditing(true);
-                }}
-                className="btn-spring inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)]"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                <span>Düzenle</span>
-              </button>
+              {!isBinaryAsset && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTap(560);
+                    setDraft(file.content);
+                    setCommitMsg(`${file.path} güncellendi`);
+                    setEditing(true);
+                  }}
+                  className="btn-spring inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)]"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span>Düzenle</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -236,13 +263,37 @@ export function CodeViewer({
         <span className="truncate">Son commit: {file.commitMessage}</span>
       </div>
 
-      {editing ? (
+      {isBinaryAsset ? (
+        <div className="flex flex-col items-center justify-center gap-3 bg-[var(--bg)] p-6 text-center">
+          {isImageAsset ? (
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/60 p-3 max-w-full">
+              <img
+                src={file.content}
+                alt={file.path}
+                className="max-h-[380px] max-w-full rounded-lg object-contain mx-auto"
+              />
+            </div>
+          ) : (
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-4 text-xs text-[var(--muted)]">
+              İkili dosya ({dataUriMatch?.[1] || file.language}) · {approxKb} KB
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="btn-spring inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)]"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Dosyayı İndir ({approxKb} KB)</span>
+          </button>
+        </div>
+      ) : editing ? (
         <form onSubmit={handleCommit} className="p-4 space-y-3">
           <textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             rows={14}
-            maxLength={25000}
+            maxLength={440000}
             spellCheck={false}
             className="mono w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-xs leading-relaxed text-[var(--fg)] outline-none focus:border-[var(--link)]"
           />
@@ -284,6 +335,12 @@ export function CodeViewer({
             </button>
           </div>
         </form>
+      ) : isHugeText ? (
+        <div className="code-scroll max-h-[540px] overflow-auto bg-[var(--bg)] p-4">
+          <pre className="m-0 mono text-xs leading-5 whitespace-pre text-[var(--fg)]">
+            {file.content}
+          </pre>
+        </div>
       ) : (
         <div className="code-scroll overflow-x-auto bg-[var(--bg)] py-3">
           <table className="w-full border-collapse mono text-xs leading-6">
