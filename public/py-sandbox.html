@@ -35,8 +35,21 @@
   <script>
     const send = (type, payload) =>
       parent.postMessage({ source: 'samedhub-py', type, ...payload }, '*');
+    const stripAnsi = (str) =>
+      String(str || '').replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+
     let pyReady = false;
     const queue = [];
+
+    window.__pyClear = () => send('clear', {});
+    window.__pyFlushOut = (text) => {
+      const clean = stripAnsi(text).replace(/\n$/, '');
+      if (clean) send('out', { kind: 'log', text: clean });
+    };
+    window.__pyPrompt = (label) => {
+      const res = window.prompt(stripAnsi(label || 'Python girdi bekliyor:'), '');
+      return res === null ? null : String(res);
+    };
 
     function loadScript(src) {
       return new Promise((resolve, reject) => {
@@ -60,7 +73,7 @@
       const start = performance.now();
       window.__pyResult = (out, err, isRepl) => {
         if (out) {
-          const cleanOut = out.replace(/\n$/, '');
+          const cleanOut = stripAnsi(out).replace(/\n$/, '');
           if (cleanOut) {
             send('out', {
               kind: isRepl ? 'repl' : 'log',
@@ -69,7 +82,10 @@
           }
         }
         if (err) {
-          send('out', { kind: 'error', text: err.replace(/\n$/, '') });
+          send('out', {
+            kind: 'error',
+            text: stripAnsi(err).replace(/\n$/, '')
+          });
         }
         if (!isRepl) {
           send('out', {
@@ -117,14 +133,54 @@
         window.brython({ debug: 1, indexedDB: false });
 
         const bootstrapPy = [
-          'import sys, io, traceback',
+          'import sys, io, os, time, builtins, traceback',
           'from browser import window',
           '_ns = {}',
+          '_active_out = None',
+          '',
+          'def _web_system(cmd=""):',
+          '    c = str(cmd).strip().lower()',
+          '    if c in ("cls", "clear", "cls || clear", "clear || cls"):',
+          '        if _active_out is not None:',
+          '            _active_out.truncate(0)',
+          '            _active_out.seek(0)',
+          '        window.__pyClear()',
+          '        return 0',
+          '    return 0',
+          'os.system = _web_system',
+          '',
+          'def _web_sleep(secs=0):',
+          '    try:',
+          '        s = min(max(float(secs), 0.0), 1.5)',
+          '    except Exception:',
+          '        s = 0.0',
+          '    if s > 0:',
+          '        end_t = time.time() + s',
+          '        while time.time() < end_t:',
+          '            pass',
+          'time.sleep = _web_sleep',
+          '',
+          'def _web_input(prompt=""):',
+          '    if _active_out is not None:',
+          '        buf = _active_out.getvalue()',
+          '        if buf:',
+          '            window.__pyFlushOut(buf)',
+          '            _active_out.truncate(0)',
+          '            _active_out.seek(0)',
+          '    ans = window.__pyPrompt(str(prompt))',
+          '    if ans is None:',
+          '        raise EOFError("Girdi iptal edildi")',
+          '    window.__pyFlushOut(str(prompt) + str(ans))',
+          '    return str(ans)',
+          'builtins.input = _web_input',
+          '',
           'def _run(code, is_repl):',
+          '    global _active_out',
           '    out = io.StringIO()',
           '    err = io.StringIO()',
           '    old_o, old_e = sys.stdout, sys.stderr',
           '    sys.stdout, sys.stderr = out, err',
+          '    _active_out = out',
           '    try:',
           '        if is_repl:',
           '            try:',
@@ -136,9 +192,14 @@
           '        else:',
           '            _ns.clear()',
           '            exec(code, _ns)',
+          '    except SystemExit:',
+          '        pass',
+          '    except EOFError as e:',
+          '        print(f"[{e}]")',
           '    except Exception:',
           '        traceback.print_exc(file=err)',
           '    finally:',
+          '        _active_out = None',
           '        sys.stdout, sys.stderr = old_o, old_e',
           '    window.__pyResult(out.getvalue(), err.getvalue(), is_repl)',
           'window.__pyExec = _run'

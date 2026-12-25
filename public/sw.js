@@ -1,4 +1,4 @@
-const CACHE_NAME = 'samedhub-shell-v6';
+const CACHE_NAME = 'samedhub-shell-v7';
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/icon.svg', '/py-sandbox.html'];
 
 self.addEventListener('install', (event) => {

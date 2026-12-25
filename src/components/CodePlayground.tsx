@@ -878,6 +878,8 @@ export function CodePlayground({
         } else if (data.type === 'error') {
           setPyStatus('Python başlatma hatası');
           appendLog('error', String(data.text || 'Python motoru başlatılamadı.'));
+        } else if (data.type === 'clear') {
+          setLogs([]);
         } else if (data.type === 'out') {
           appendLog(data.kind || 'log', String(data.text ?? ''));
         }
@@ -2005,8 +2007,8 @@ export function CodePlayground({
                 <iframe
                   ref={pyIframeRef}
                   title="Python 3.12 Sandbox"
-                  sandbox="allow-scripts"
-                  src="/py-sandbox.html"
+                  sandbox="allow-scripts allow-modals"
+                  src="/py-sandbox.html?v=2"
                   aria-hidden="true"
                   tabIndex={-1}
                   className="fixed -left-[9999px] top-0 h-px w-px opacity-0 pointer-events-none"
