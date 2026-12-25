@@ -89,7 +89,7 @@ function bootPython() {
       '        if not s:',
       '            return 0',
       '        _buf.append(str(s))',
-      '        if len(_buf) >= 24:',
+      '        if len(_buf) >= 120:',
       '            _flush_buf("log")',
       '        return len(s)',
       '    def flush(self):',

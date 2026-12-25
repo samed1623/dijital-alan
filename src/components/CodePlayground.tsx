@@ -300,6 +300,81 @@ function loop() {
 }
 loop();`
     }
+  },
+  {
+    name: 'Yılan Oyunu 🐍',
+    libs: [],
+    files: {
+      html: `<div class="game">
+  <div class="bar">
+    <span>🐍 Neon Yılan</span>
+    <span>Skor: <b id="score">0</b></span>
+  </div>
+  <canvas id="c" width="240" height="240"></canvas>
+  <div class="pad">
+    <button data-d="U">▲</button>
+    <div class="mid">
+      <button data-d="L">◀</button>
+      <button data-d="D">▼</button>
+      <button data-d="R">▶</button>
+    </div>
+  </div>
+</div>`,
+      css: `body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0d1117; color: #f0f6fc; font-family: system-ui, sans-serif; }
+.game { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.bar { width: 240px; display: flex; justify-content: space-between; font-size: 13px; color: #79c0ff; }
+canvas { background: #161b22; border: 1.5px solid #30363d; border-radius: 14px; }
+.pad { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.mid { display: flex; gap: 6px; }
+button { width: 46px; height: 36px; border-radius: 10px; border: 1px solid #30363d; background: #161b22; color: #3fb950; font-size: 15px; font-weight: 700; cursor: pointer; }
+button:active { background: #3fb950; color: #08130b; }`,
+      js: `const ctx = document.getElementById('c').getContext('2d');
+const scoreEl = document.getElementById('score');
+const S = 15, N = 16;
+let snake = [{x: 8, y: 8}, {x: 7, y: 8}, {x: 6, y: 8}];
+let dir = {x: 1, y: 0}, food = {x: 12, y: 8}, score = 0;
+
+function spawnFood() {
+  food = { x: Math.floor(Math.random() * N), y: Math.floor(Math.random() * N) };
+}
+function setDir(k) {
+  if (k === 'U' && dir.y !== 1) dir = {x: 0, y: -1};
+  if (k === 'D' && dir.y !== -1) dir = {x: 0, y: 1};
+  if (k === 'L' && dir.x !== 1) dir = {x: -1, y: 0};
+  if (k === 'R' && dir.x !== -1) dir = {x: 1, y: 0};
+}
+document.querySelectorAll('button[data-d]').forEach(b => b.onclick = () => setDir(b.dataset.d));
+window.addEventListener('keydown', e => {
+  const m = {ArrowUp:'U', ArrowDown:'D', ArrowLeft:'L', ArrowRight:'R'};
+  if (m[e.key]) { e.preventDefault(); setDir(m[e.key]); }
+});
+
+setInterval(() => {
+  const head = { x: (snake[0].x + dir.x + N) % N, y: (snake[0].y + dir.y + N) % N };
+  if (snake.some(p => p.x === head.x && p.y === head.y)) {
+    console.warn('Oyun bitti! Final skor:', score);
+    snake = [{x: 8, y: 8}, {x: 7, y: 8}, {x: 6, y: 8}];
+    dir = {x: 1, y: 0}; score = 0; scoreEl.textContent = '0';
+    return;
+  }
+  snake.unshift(head);
+  if (head.x === food.x && head.y === food.y) {
+    score += 10; scoreEl.textContent = String(score); spawnFood();
+    console.log('Elma yendi! Skor:', score);
+  } else snake.pop();
+
+  ctx.fillStyle = '#161b22';
+  ctx.fillRect(0, 0, 240, 240);
+  ctx.fillStyle = '#f85149';
+  ctx.beginPath();
+  ctx.arc(food.x * S + S/2, food.y * S + S/2, 6, 0, Math.PI * 2);
+  ctx.fill();
+  snake.forEach((p, i) => {
+    ctx.fillStyle = i === 0 ? '#56d364' : '#2ea043';
+    ctx.fillRect(p.x * S + 1, p.y * S + 1, S - 2, S - 2);
+  });
+}, 145);`
+    }
   }
 ];
 
@@ -347,23 +422,176 @@ console.timeEnd("memoFib(40)");`
 
 const PY_TEMPLATES: { name: string; code: string }[] = [
   {
-    name: 'Veri & İstatistik',
-    code: `# Gerçek Python 3 (Tarayıcı içi CPython motoru)
-import statistics
+    name: 'Atan Kalp 💓',
+    code: `import os, time
 
-notlar = [82, 95, 78, 100, 91, 88, 94]
-print("Veri:", notlar)
-print(f"Ortalama : {statistics.mean(notlar):.2f}")
-print(f"Medyan   : {statistics.median(notlar)}")
-print(f"En Yüksek: {max(notlar)}")
+kalp_kucuk = """
+    *****     *****
+  ********* *********
+ *********************
+  *******************
+    ***************
+      ***********
+        *******
+          ***
+           *
+"""
 
-# Liste kavrama (list comprehension)
-kareler = [x ** 2 for x in range(1, 8)]
-print("Kareler  :", kareler)`
+kalp_buyuk = """
+   *******       *******
+ ***********   ***********
+***************************
+***************************
+ *************************
+   *********************
+     *****************
+       *************
+         *********
+           *****
+             *
+"""
+
+nabiz = 0
+while True:
+  nabiz += 1
+  os.system("clear")
+  print(f"💓 SamedHub Canlı Nabız · #{nabiz}")
+  print(kalp_buyuk if nabiz % 2 == 1 else kalp_kucuk)
+  time.sleep(0.35)`
   },
   {
-    name: 'Asal Sayılar',
-    code: `def asal_bul(limit):
+    name: '3D Donut 🍩',
+    code: `import math, os, time
+
+A = 0.0
+B = 0.0
+W, H = 34, 15
+TONLAR = ".,-~:;=!*#$@"
+
+while True:
+  ekran = [" "] * (W * H)
+  zbuf = [0.0] * (W * H)
+  cosA, sinA = math.cos(A), math.sin(A)
+  cosB, sinB = math.cos(B), math.sin(B)
+
+  j = 0.0
+  while j < 6.28:
+    ct, st = math.cos(j), math.sin(j)
+    i = 0.0
+    while i < 6.28:
+      cp, sp = math.cos(i), math.sin(i)
+      h = ct + 2.0
+      D = 1.0 / (sp * h * sinA + st * cosA + 5.0)
+      t = sp * h * cosA - st * sinA
+      x = int(W / 2 + 13 * D * (cp * h * cosB - t * sinB))
+      y = int(H / 2 + 7 * D * (cp * h * sinB + t * cosB))
+      o = x + W * y
+      N = int(8 * ((st * sinA - sp * ct * cosA) * cosB - sp * ct * sinA - st * cosA - cp * ct * sinB))
+      if 0 <= y < H and 0 <= x < W and D > zbuf[o]:
+        zbuf[o] = D
+        ekran[o] = TONLAR[N if N > 0 else 0]
+      i += 0.16
+    j += 0.28
+
+  satirlar = ["".join(ekran[r * W:(r + 1) * W]) for r in range(H)]
+  os.system("clear")
+  print("🍩 3D Dönen Donut (Durdur ile kes)\\n" + "\\n".join(satirlar))
+  A += 0.14
+  B += 0.09
+  time.sleep(0.08)`
+  },
+  {
+    name: 'Matrix Yağmuru 🟢',
+    code: `import os, random, time
+
+W, H = 34, 12
+KARAKTER = "01#@$%&*+=:;<>[]/"
+damlalar = [random.randint(-H, H) for _ in range(W)]
+iz = [[" "] * W for _ in range(H)]
+
+kare = 0
+while True:
+  kare += 1
+  for x in range(W):
+    y = damlalar[x]
+    if 0 <= y < H:
+      iz[y][x] = random.choice(KARAKTER)
+    if 0 <= y - 4 < H:
+      iz[y - 4][x] = " "
+    damlalar[x] += 1
+    if damlalar[x] - 5 > H:
+      damlalar[x] = random.randint(-6, 0)
+
+  os.system("clear")
+  govde = "\\n".join("".join(s) for s in iz)
+  print(f"🟢 MATRIX · Kare #{kare} (Durdur ile kes)\\n" + govde)
+  time.sleep(0.11)`
+  },
+  {
+    name: 'Sıralama Görsel 📊',
+    code: `import os, random, time
+
+dizi = random.sample(range(2, 16), 10)
+adim = 0
+takas = 0
+
+def ciz(a_i=-1, b_i=-1, bitti=False):
+  os.system("clear")
+  baslik = "✅ Sıralama Tamamlandı!" if bitti else f"📊 Kabarcık Sıralama · Adım {adim}"
+  satirlar = [baslik, "-" * 30]
+  for idx, val in enumerate(dizi):
+    isaret = "◀" if idx in (a_i, b_i) else " "
+    cubuk = "█" * val
+    satirlar.append(f"{val:2d} | {cubuk:<15} {isaret}")
+  satirlar.append("-" * 30)
+  satirlar.append(f"Toplam takas: {takas}")
+  print("\\n".join(satirlar))
+
+ciz()
+time.sleep(0.35)
+
+n = len(dizi)
+for i in range(n):
+  degisti = False
+  for j in range(0, n - i - 1):
+    adim += 1
+    if dizi[j] > dizi[j + 1]:
+      dizi[j], dizi[j + 1] = dizi[j + 1], dizi[j]
+      takas += 1
+      degisti = True
+      ciz(j, j + 1)
+      time.sleep(0.12)
+  if not degisti:
+    break
+
+ciz(bitti=True)`
+  },
+  {
+    name: 'Mandelbrot 🌀',
+    code: `TONLAR = " .:-=+*#%@"
+W, H = 36, 16
+
+satirlar = ["🌀 Mandelbrot Fraktalı (Python 3.12)"]
+for py in range(H):
+  y0 = (py / (H - 1)) * 2.4 - 1.2
+  satir = []
+  for px in range(W):
+    x0 = (px / (W - 1)) * 3.0 - 2.1
+    x = y = 0.0
+    it = 0
+    while x * x + y * y <= 4.0 and it < 24:
+      x, y = x * x - y * y + x0, 2.0 * x * y + y0
+      it += 1
+    satir.append(TONLAR[it * (len(TONLAR) - 1) // 24])
+  satirlar.append("".join(satir))
+
+print("\\n".join(satirlar))`
+  },
+  {
+    name: 'Asal & İstatistik 📈',
+    code: `import statistics
+
+def asal_bul(limit):
   elek = [True] * (limit + 1)
   for n in range(2, int(limit ** 0.5) + 1):
     if elek[n]:
@@ -372,24 +600,12 @@ print("Kareler  :", kareler)`
   return [i for i in range(2, limit + 1) if elek[i]]
 
 asallar = asal_bul(100)
-print(f"100'e kadar {len(asallar)} asal sayı var:")
-print(asallar)`
-  },
-  {
-    name: 'ASCII Grafik',
-    code: `diller = {
-  "TypeScript": 18,
-  "Python": 15,
-  "HTML/CSS": 12,
-  "Go": 8,
-  "Rust": 6
-}
-
-print("SamedHub Dil Grafiği")
+print(f"100'e kadar {len(asallar)} asal sayı bulundu:")
+print(asallar)
 print("-" * 34)
-for dil, puan in diller.items():
-  cubuk = "█" * puan
-  print(f"{dil:11} | {cubuk} ({puan})")`
+print(f"Ortalama : {statistics.mean(asallar):.2f}")
+print(f"Medyan   : {statistics.median(asallar)}")
+print(f"Toplam   : {sum(asallar)}")`
   }
 ];
 
@@ -740,7 +956,7 @@ export function CodePlayground({
     pyRunningRef.current = false;
     setPyStatus('Python 3.12 hazırlanıyor...');
 
-    const worker = new Worker('/py-worker.js?v=1');
+    const worker = new Worker('/py-worker.js?v=2');
     worker.onmessage = (ev: MessageEvent) => {
       const data = ev.data;
       if (!data || typeof data !== 'object') return;
@@ -1940,7 +2156,7 @@ export function CodePlayground({
                   mode === 'web'
                     ? 'min-h-[76px] max-h-40'
                     : mode === 'py'
-                      ? 'min-h-[170px] max-h-80'
+                      ? 'min-h-[220px] max-h-96'
                       : 'min-h-[140px] max-h-64'
                 }`}
               >

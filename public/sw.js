@@ -1,4 +1,4 @@
-const CACHE_NAME = 'samedhub-shell-v8';
+const CACHE_NAME = 'samedhub-shell-v9';
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/icon.svg', '/py-worker.js'];
 
 self.addEventListener('install', (event) => {
