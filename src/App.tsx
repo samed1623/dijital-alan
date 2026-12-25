@@ -14,9 +14,9 @@ import {
 } from 'firebase/firestore';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
-  ArrowLeft,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
   CircleDot,
   Code2,
   Download,
@@ -101,7 +101,6 @@ import {
 import { downloadRepoAsZip } from './utils/zip';
 import type { PreparedUploadFile } from './utils/unzip';
 import { decodeLabShare } from './utils/labShare';
-import { HeroWave } from './components/HeroWave';
 import { ContributionGraph } from './components/ContributionGraph';
 import { CodeViewer } from './components/CodeViewer';
 import { MarkdownView } from './components/MarkdownView';
@@ -228,6 +227,8 @@ export default function App() {
   const [uploadProgress, setUploadProgress] = useState<string>('');
   const [repoDir, setRepoDir] = useState<string>('');
   const [showUploadView, setShowUploadView] = useState(false);
+  const [profileTab, setProfileTab] = useState<'overview' | 'repositories' | 'stars'>('overview');
+  const [showCreateMenu, setShowCreateMenu] = useState(false);
   const [mergingPrId, setMergingPrId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [forking, setForking] = useState(false);
@@ -248,15 +249,23 @@ export default function App() {
   };
 
   const toastTimerRef = useRef<number | null>(null);
-  const tabBarRef = useRef<HTMLDivElement | null>(null);
-  const tabIndicatorRef = useRef<HTMLDivElement | null>(null);
-  const bottomNavRef = useRef<HTMLDivElement | null>(null);
-  const bottomIndicatorRef = useRef<HTMLDivElement | null>(null);
+  const createMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setRepoDir('');
     setShowUploadView(false);
   }, [selectedRepoId]);
+
+  useEffect(() => {
+    if (!showCreateMenu) return;
+    const onOutside = (e: MouseEvent) => {
+      if (createMenuRef.current && !createMenuRef.current.contains(e.target as Node)) {
+        setShowCreateMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [showCreateMenu]);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -365,12 +374,23 @@ export default function App() {
     }
   }, []);
 
-  // Global Cmd/Ctrl+K shortcut
+  // Global Cmd/Ctrl+K and GitHub '/' search shortcut
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShowPalette((prev) => !prev);
+      } else if (
+        e.key === '/' &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLTextAreaElement) &&
+        !(e.target instanceof HTMLSelectElement)
+      ) {
+        e.preventDefault();
+        setShowPalette(true);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -804,48 +824,6 @@ export default function App() {
 
     return () => unsubs.forEach((u) => u());
   }, [selectedRepo, user]);
-
-  // Sliding tab indicator (Repo Detail)
-  useEffect(() => {
-    const bar = tabBarRef.current;
-    const indicator = tabIndicatorRef.current;
-    if (!bar || !indicator || !selectedRepo) return;
-    const activeBtn = bar.querySelector<HTMLButtonElement>(
-      `[data-tab="${repoTab}"]`
-    );
-    if (!activeBtn) return;
-    const barRect = bar.getBoundingClientRect();
-    const btnRect = activeBtn.getBoundingClientRect();
-    indicator.style.width = `${btnRect.width}px`;
-    indicator.style.transform = `translateX(${btnRect.left - barRect.left - 4}px)`;
-  }, [
-    repoTab,
-    selectedRepo,
-    repoFiles.length,
-    repoIssues.length,
-    repoPullRequests.length,
-    repoReleases.length
-  ]);
-
-  // Sliding indicator (Bottom Navigation)
-  useEffect(() => {
-    const position = () => {
-      const bar = bottomNavRef.current;
-      const ind = bottomIndicatorRef.current;
-      if (!bar || !ind) return;
-      const btn = bar.querySelector<HTMLButtonElement>(
-        `[data-nav="${section}"]`
-      );
-      if (!btn) return;
-      const barRect = bar.getBoundingClientRect();
-      const btnRect = btn.getBoundingClientRect();
-      ind.style.width = `${btnRect.width}px`;
-      ind.style.transform = `translateX(${btnRect.left - barRect.left - 6}px)`;
-    };
-    position();
-    window.addEventListener('resize', position);
-    return () => window.removeEventListener('resize', position);
-  }, [section]);
 
   const ensureSignedIn = async (): Promise<User | null> => {
     if (auth.currentUser) return auth.currentUser;
@@ -2240,90 +2218,198 @@ export default function App() {
     user && selectedRepo && selectedRepo.ownerId === user.uid
   );
 
-  const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
-    const rect = el.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / rect.width) * 100;
-    const py = ((e.clientY - rect.top) / rect.height) * 100;
-    el.style.setProperty('--mx', `${px.toFixed(1)}%`);
-    el.style.setProperty('--my', `${py.toFixed(1)}%`);
-  };
+  const displayProfileHandle =
+    activeProfile?.handle || (user ? getDisplayHandle(user) : 'samed1623');
+  const displayProfileName =
+    activeProfile?.displayName || user?.displayName || 'SamedHub';
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--fg)] pb-28">
-      {/* Top Sticky Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/88 backdrop-blur-md">
-        <div className="mx-auto flex w-full max-w-[1600px] items-center justify-between gap-2 px-3 sm:px-6 lg:px-8 py-3">
-          <button
-            type="button"
-            onClick={() => {
-              playTap(520);
-              setSection('repos');
-              setSelectedRepoId(null);
-              setSelectedFileId(null);
-            }}
-            className="btn-spring flex items-center gap-2.5 min-w-0 text-left"
-          >
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-fg)]">
-              <FolderGit2 className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="text-sm font-bold tracking-tight text-[var(--fg)] truncate">
-                SamedHub
-              </div>
-              <div className="text-[11px] text-[var(--muted)] truncate">
-                Yazılımcı Kütüphanesi
-              </div>
-            </div>
-          </button>
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--fg)] pb-12">
+      {/* Authentic GitHub Global Header (#010409) + Underline Sub-Navigation */}
+      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--header-bg)]">
+        {/* Global Top Row */}
+        <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-5 lg:px-6 h-14">
+          {/* Left: GitHub-style Mark + Context Breadcrumb */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                playTap(520);
+                setSection('repos');
+                setSelectedRepoId(null);
+                setSelectedFileId(null);
+                setShowUploadView(false);
+                setProfileTab('overview');
+              }}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--fg)] hover:opacity-80 transition-opacity"
+              aria-label="SamedHub Ana Sayfa"
+              title="SamedHub Ana Sayfa"
+            >
+              <svg viewBox="0 0 24 24" className="h-7 w-7 fill-current" aria-hidden="true">
+                <path d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.58 7.18 9.97.52.1.72-.23.72-.5 0-.25-.01-1.08-.01-1.96-2.92.63-3.54-1.24-3.54-1.24-.48-1.21-1.17-1.53-1.17-1.53-.95-.65.07-.64.07-.64 1.06.07 1.61 1.09 1.61 1.09.94 1.61 2.46 1.14 3.06.87.1-.68.37-1.14.67-1.4-2.33-.27-4.78-1.17-4.78-5.19 0-1.15.41-2.09 1.08-2.82-.11-.27-.47-1.34.1-2.79 0 0 .88-.28 2.89 1.08a10.04 10.04 0 0 1 5.26 0c2-1.36 2.89-1.08 2.89-1.08.57 1.45.21 2.52.1 2.79.67.73 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.33.72.97.72 1.96 0 1.41-.01 2.55-.01 2.9 0 .28.19.61.73.5A10.5 10.5 0 0 0 22.5 12C22.5 6.2 17.8 1.5 12 1.5Z" />
+              </svg>
+            </button>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 text-sm min-w-0">
+              {selectedRepo ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTap(480);
+                      setSelectedRepoId(null);
+                      setSelectedFileId(null);
+                      setShowUploadView(false);
+                    }}
+                    className="font-normal text-[var(--fg)] hover:underline truncate max-w-[110px] sm:max-w-none"
+                  >
+                    {selectedRepo.ownerName}
+                  </button>
+                  <span className="text-[var(--muted)]">/</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTap(480);
+                      setRepoTab('code');
+                      setSelectedFileId(null);
+                      setShowUploadView(false);
+                      setRepoDir('');
+                    }}
+                    className="font-semibold text-[var(--fg)] hover:underline truncate"
+                  >
+                    {selectedRepo.name}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTap(480);
+                    setSection('repos');
+                    setProfileTab('overview');
+                  }}
+                  className="font-semibold text-[var(--fg)] hover:underline truncate"
+                >
+                  {displayProfileHandle}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Type / to search + "+" Create Menu + Quick Controls + Avatar */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
                 playTap(580);
                 setShowPalette(true);
               }}
-              className="btn-spring inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs text-[var(--muted)]"
+              className="inline-flex h-8 items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--muted)] hover:border-[var(--border-strong)] transition-colors sm:w-56 md:w-64 justify-between"
               aria-label="Hızlı arama"
               title="Hızlı Arama (⌘K)"
             >
-              <Search className="h-3.5 w-3.5 text-[var(--fg)]" />
-              <span className="hidden sm:inline mono text-[11px]">⌘K</span>
+              <span className="inline-flex items-center gap-1.5 truncate">
+                <Search className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline truncate">Type / to search</span>
+              </span>
+              <kbd className="hidden sm:inline-flex h-4 items-center rounded border border-[var(--border)] px-1 mono text-[10px] text-[var(--muted)]">
+                /
+              </kbd>
             </button>
 
-            <button
-              type="button"
-              onClick={handleCycleAccent}
-              className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--accent)]"
-              aria-label="Vurgu rengini değiştir"
-              title="Renk Teması (Zümrüt / Okyanus / Kehribar / Mercan)"
-            >
-              <Palette className="h-4 w-4" />
-            </button>
+            {/* GitHub "+" Create New Dropdown */}
+            <div className="relative" ref={createMenuRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(540);
+                  setShowCreateMenu((v) => !v);
+                }}
+                className="inline-flex h-8 items-center gap-0.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--muted)] hover:text-[var(--fg)] hover:border-[var(--border-strong)]"
+                aria-label="Yeni oluştur"
+                title="Yeni repo, içe aktar veya gist"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <ChevronDown className="h-3 w-3" />
+              </button>
+
+              {showCreateMenu && (
+                <div className="absolute right-0 top-10 z-40 w-48 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] p-1 shadow-xl animate-spring">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      playTap(560);
+                      setShowCreateMenu(false);
+                      const activeUser = await ensureSignedIn();
+                      if (activeUser) setShowNewRepo(true);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-[var(--fg)] hover:bg-[var(--surface-2)]"
+                  >
+                    <FolderGit2 className="h-3.5 w-3.5 text-[var(--muted)]" />
+                    <span>New repository</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      playTap(560);
+                      setShowCreateMenu(false);
+                      const activeUser = await ensureSignedIn();
+                      if (activeUser) setShowGitHubImport(true);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-[var(--fg)] hover:bg-[var(--surface-2)]"
+                  >
+                    <DownloadCloud className="h-3.5 w-3.5 text-[var(--muted)]" />
+                    <span>Import repository</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      playTap(560);
+                      setShowCreateMenu(false);
+                      const activeUser = await ensureSignedIn();
+                      if (activeUser) setShowNewSnippet(true);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-[var(--fg)] hover:bg-[var(--surface-2)]"
+                  >
+                    <Code2 className="h-3.5 w-3.5 text-[var(--muted)]" />
+                    <span>New gist (Snippet)</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
               onClick={toggleAppFullscreen}
-              className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)]"
+              className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--fg)]"
               aria-label={appFullscreen ? 'Tam ekrandan çık' : 'Tam ekran yap'}
-              title={appFullscreen ? 'Tam ekrandan çık' : 'Siteyi tam ekran yap'}
+              title={appFullscreen ? 'Tam ekrandan çık' : 'Tam ekran'}
             >
               {appFullscreen ? (
-                <Minimize2 className="h-4 w-4 text-[var(--accent)]" />
+                <Minimize2 className="h-3.5 w-3.5 text-[var(--link)]" />
               ) : (
-                <Maximize2 className="h-4 w-4" />
+                <Maximize2 className="h-3.5 w-3.5" />
               )}
             </button>
 
             <button
               type="button"
-              onClick={handleInstallPwa}
-              className="btn-spring hidden xs:inline-flex sm:inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--link)]"
-              aria-label="Uygulamayı telefona kur"
-              title="Ana Ekrana Uygulama Gibi Kur (PWA)"
+              onClick={handleCycleAccent}
+              className="hidden md:inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--fg)]"
+              aria-label="Vurgu rengi"
+              title="Vurgu Rengi"
             >
-              <Smartphone className="h-4 w-4" />
+              <Palette className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleInstallPwa}
+              className="hidden lg:inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--fg)]"
+              aria-label="Uygulamayı kur"
+              title="Ana Ekrana Kur (PWA)"
+            >
+              <Smartphone className="h-3.5 w-3.5" />
             </button>
 
             <button
@@ -2334,13 +2420,13 @@ export default function App() {
                 setSoundEnabled(next);
                 if (next) playTap(620);
               }}
-              className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)]"
+              className="hidden md:inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--fg)]"
               aria-label={soundOn ? 'Sesi kapat' : 'Sesi aç'}
             >
               {soundOn ? (
-                <Volume2 className="h-4 w-4 text-[var(--fg)]" />
+                <Volume2 className="h-3.5 w-3.5" />
               ) : (
-                <VolumeX className="h-4 w-4" />
+                <VolumeX className="h-3.5 w-3.5" />
               )}
             </button>
 
@@ -2350,13 +2436,14 @@ export default function App() {
                 playTap(560);
                 setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
               }}
-              className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)]"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--fg)]"
               aria-label="Temayı değiştir"
+              title="Koyu / Açık Tema"
             >
               {theme === 'dark' ? (
-                <Sun className="h-4 w-4" />
+                <Sun className="h-3.5 w-3.5" />
               ) : (
-                <Moon className="h-4 w-4" />
+                <Moon className="h-3.5 w-3.5" />
               )}
             </button>
 
@@ -2368,22 +2455,22 @@ export default function App() {
                   await signOutUser();
                   notify('Çıkış yapıldı');
                 }}
-                className="btn-spring inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--fg)]"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] pl-1 pr-2 text-xs text-[var(--muted)] hover:text-[var(--fg)]"
                 title="Çıkış yap"
               >
                 {user.photoURL ? (
                   <img
                     src={user.photoURL}
                     alt=""
-                    className="h-5 w-5 rounded-full object-cover"
+                    className="h-6 w-6 rounded-full object-cover"
                     referrerPolicy="no-referrer"
                   />
                 ) : (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent)] text-[10px] font-bold text-[var(--accent-fg)]">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--gh-green)] text-[11px] font-bold text-white">
                     {getDisplayHandle(user).charAt(0).toUpperCase()}
                   </span>
                 )}
-                <LogOut className="h-3.5 w-3.5 text-[var(--muted)]" />
+                <LogOut className="h-3 w-3" />
               </button>
             ) : (
               <button
@@ -2393,18 +2480,137 @@ export default function App() {
                   playTap(580);
                   await ensureSignedIn();
                 }}
-                className="btn-spring inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)]"
+                className="gh-btn-green h-8 px-3"
               >
                 <LogIn className="h-3.5 w-3.5" />
-                <span>Giriş</span>
+                <span>Sign in</span>
               </button>
             )}
           </div>
         </div>
+
+        {/* GitHub Signature Underline Sub-Navigation Strip */}
+        <div className="mx-auto flex w-full max-w-[1440px] items-center gap-2 sm:gap-4 overflow-x-auto px-3 sm:px-5 lg:px-6">
+          {selectedRepo && section === 'repos' ? (
+            <>
+              {(
+                [
+                  ['code', 'Code', Code2, null],
+                  ['issues', 'Issues', CircleDot, repoIssues.filter((i) => i.status === 'open').length],
+                  ['prs', 'Pull requests', GitPullRequest, repoPullRequests.filter((p) => p.status === 'open').length],
+                  ['commits', 'Commits', GitCommitHorizontal, selectedRepoCommits.length],
+                  ['releases', 'Releases', Tag, repoReleases.length],
+                  ['readme', 'README', BookOpen, null]
+                ] as const
+              ).map(([id, label, Icon, count]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    playTap(520);
+                    setRepoTab(id);
+                    if (id !== 'code') {
+                      setSelectedFileId(null);
+                      setShowUploadView(false);
+                    }
+                  }}
+                  className={`gh-tab ${repoTab === id ? 'gh-tab-active' : ''}`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{label}</span>
+                  {count !== null && count > 0 && (
+                    <span className="gh-counter">{count}</span>
+                  )}
+                </button>
+              ))}
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(520);
+                  setSection('repos');
+                  setSelectedRepoId(null);
+                  setProfileTab('overview');
+                }}
+                className={`gh-tab ${
+                  section === 'repos' && profileTab === 'overview' ? 'gh-tab-active' : ''
+                }`}
+              >
+                <BookOpen className="h-4 w-4 shrink-0" />
+                <span>Overview</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(520);
+                  setSection('repos');
+                  setSelectedRepoId(null);
+                  setProfileTab('repositories');
+                  setHomeFilter('all');
+                }}
+                className={`gh-tab ${
+                  section === 'repos' && profileTab === 'repositories' ? 'gh-tab-active' : ''
+                }`}
+              >
+                <FolderGit2 className="h-4 w-4 shrink-0" />
+                <span>Repositories</span>
+                <span className="gh-counter">{allRepos.length}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(520);
+                  setSection('snippets');
+                  setSelectedRepoId(null);
+                }}
+                className={`gh-tab ${section === 'snippets' ? 'gh-tab-active' : ''}`}
+              >
+                <Code2 className="h-4 w-4 shrink-0" />
+                <span>Gists</span>
+                <span className="gh-counter">{allSnippets.length}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(520);
+                  setSection('tools');
+                  setSelectedRepoId(null);
+                }}
+                className={`gh-tab ${section === 'tools' ? 'gh-tab-active' : ''}`}
+              >
+                <Wrench className="h-4 w-4 shrink-0" />
+                <span>Kod Lab &amp; Araçlar</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(520);
+                  setSection('repos');
+                  setSelectedRepoId(null);
+                  setProfileTab('stars');
+                  setHomeFilter('starred');
+                }}
+                className={`gh-tab ${
+                  section === 'repos' && profileTab === 'stars' ? 'gh-tab-active' : ''
+                }`}
+              >
+                <Star className="h-4 w-4 shrink-0" />
+                <span>Stars</span>
+                <span className="gh-counter">{userStarredRepoIds.size}</span>
+              </button>
+            </>
+          )}
+        </div>
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-[1600px] px-3 sm:px-6 lg:px-8 pt-4 sm:pt-5 space-y-5">
+      <main className="mx-auto w-full max-w-[1280px] px-3 sm:px-6 lg:px-8 pt-5 sm:pt-6 space-y-5">
         {errorBanner && (
           <div
             role="alert"
@@ -2495,655 +2701,614 @@ export default function App() {
           />
         )}
 
-        {/* SECTION: REPOS */}
+        {/* SECTION: GITHUB PROFILE & REPOSITORIES */}
         {section === 'repos' && !selectedRepo && (
-          <>
-            <section className="relative overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7 animate-spring">
-              <HeroWave theme={theme} />
-
-              <div className="relative z-10 space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1.5 min-w-0">
-                    <p className="mono text-xs text-[var(--accent)]">
-                      @{activeProfile?.handle || (user ? getDisplayHandle(user) : 'samedhub')}
-                    </p>
-                    <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--fg)] leading-tight">
-                      {activeProfile?.displayName
-                        ? `${activeProfile.displayName} · Kod Kütüphanesi`
-                        : 'Tam kapsamlı mobil yazılımcı kütüphanen.'}
-                    </h1>
-                    <p className="max-w-lg text-xs sm:text-sm leading-relaxed text-[var(--muted)]">
-                      {activeProfile?.bio ||
-                        'Repolarını yönet, GitHub’dan proje çek, hazır snippet’leri kopyala veya Kod Lab’da canlı çalıştır.'}
-                    </p>
-
-                    {activeProfile && (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-xs text-[var(--muted)]">
-                        {activeProfile.location && (
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="h-3.5 w-3.5 text-[var(--accent)]" />
-                            {activeProfile.location}
-                          </span>
-                        )}
-                        {activeProfile.githubHandle && (
-                          <a
-                            href={`https://github.com/${activeProfile.githubHandle}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="mono inline-flex items-center gap-1 text-[var(--link)] no-underline hover:underline"
-                          >
-                            <span>github.com/{activeProfile.githubHandle}</span>
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                        {activeProfile.websiteUrl && (
-                          <a
-                            href={activeProfile.websiteUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="mono inline-flex items-center gap-1 text-[var(--link)] no-underline hover:underline"
-                          >
-                            <span>
-                              {activeProfile.websiteUrl.replace(/^https?:\/\//, '')}
-                            </span>
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      playTap(560);
-                      const activeUser = await ensureSignedIn();
-                      if (activeUser) setShowProfileModal(true);
-                    }}
-                    className="btn-spring inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/85 px-2.5 text-xs font-medium text-[var(--fg)] backdrop-blur-xs"
-                    title="Geliştirici profilini düzenle"
-                  >
-                    <UserRound className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    <span className="hidden sm:inline">Profil</span>
-                  </button>
-                </div>
-
-                {/* Live Library Metrics */}
-                <div className="grid grid-cols-4 gap-2 pt-1">
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)]/80 px-2.5 py-2.5 text-center backdrop-blur-xs">
-                    <div className="mono text-base sm:text-lg font-bold text-[var(--fg)]">
-                      {allRepos.length}
-                    </div>
-                    <div className="text-[11px] text-[var(--muted)]">Repo</div>
-                  </div>
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)]/80 px-2.5 py-2.5 text-center backdrop-blur-xs">
-                    <div className="mono text-base sm:text-lg font-bold text-[var(--accent)]">
-                      {allSnippets.length}
-                    </div>
-                    <div className="text-[11px] text-[var(--muted)]">Snippet</div>
-                  </div>
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)]/80 px-2.5 py-2.5 text-center backdrop-blur-xs">
-                    <div className="mono text-base sm:text-lg font-bold text-[var(--link)]">
-                      {allCommits.length}
-                    </div>
-                    <div className="text-[11px] text-[var(--muted)]">Commit</div>
-                  </div>
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)]/80 px-2.5 py-2.5 text-center backdrop-blur-xs">
-                    <div className="mono text-base sm:text-lg font-bold text-[var(--star)]">
-                      {allResources.length}
-                    </div>
-                    <div className="text-[11px] text-[var(--muted)]">Kaynak</div>
-                  </div>
-                </div>
-
-                {(allRepos.length > 0 || allSnippets.length > 0) && (
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)]/75 p-3 backdrop-blur-xs">
-                    <LanguageBar
-                      title="Kütüphane Dil Dağılımı"
-                      languages={[
-                        ...allRepos.map((r) => r.language),
-                        ...allSnippets.map((s) => s.language)
-                      ]}
+          <div className="grid grid-cols-1 md:grid-cols-[296px_minmax(0,1fr)] gap-6 lg:gap-8 items-start">
+            {/* Left Column: Authentic GitHub Profile Sidebar */}
+            <aside className="space-y-4">
+              <div className="flex md:flex-col items-center md:items-start gap-4">
+                <div className="relative shrink-0">
+                  {user?.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={displayProfileName}
+                      className="h-20 w-20 md:h-[260px] md:w-[260px] rounded-full border-2 border-[var(--border)] object-cover bg-[var(--surface)]"
+                      referrerPolicy="no-referrer"
                     />
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    id="open-new-repo-btn"
-                    type="button"
-                    onClick={async () => {
-                      playTap(600);
-                      const activeUser = await ensureSignedIn();
-                      if (activeUser) setShowNewRepo(true);
-                    }}
-                    className="btn-spring inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs sm:text-sm font-semibold text-[var(--accent-fg)]"
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span>Yeni Repo</span>
-                  </button>
-
-                  <button
-                    id="open-github-import-btn"
-                    type="button"
-                    onClick={async () => {
-                      playTap(600);
-                      const activeUser = await ensureSignedIn();
-                      if (activeUser) setShowGitHubImport(true);
-                    }}
-                    className="btn-spring inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/85 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[var(--fg)] backdrop-blur-xs"
-                  >
-                    <DownloadCloud className="h-4 w-4 text-[var(--link)]" />
-                    <span>GitHub’dan Al</span>
-                  </button>
-
-                  {(allRepos.length === 0 || allSnippets.length === 0) && (
-                    <button
-                      type="button"
-                      disabled={seeding}
-                      onClick={handleSeedLibrary}
-                      className="btn-spring inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/85 px-3.5 py-2 text-xs font-semibold text-[var(--fg)] backdrop-blur-xs disabled:opacity-60"
-                    >
-                      <Sparkles className="h-4 w-4 text-[var(--star)]" />
-                      <span>
-                        {seeding ? 'Kuruluyor...' : 'Hazır Kütüphaneyi Kur'}
-                      </span>
-                    </button>
+                  ) : (
+                    <div className="flex h-20 w-20 md:h-[260px] md:w-[260px] items-center justify-center rounded-full border-2 border-[var(--border)] bg-[var(--surface)] text-3xl md:text-7xl font-bold text-[var(--fg)]">
+                      {displayProfileHandle.charAt(0).toUpperCase()}
+                    </div>
                   )}
                 </div>
-              </div>
-            </section>
 
-            {/* Pinned Repositories Strip */}
-            {activeProfile &&
-              activeProfile.pinnedRepoIds.length > 0 &&
-              allRepos.some((r) => activeProfile.pinnedRepoIds.includes(r.id)) && (
-                <section className="space-y-2.5 animate-spring">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--muted)]">
-                    <Pin className="h-3.5 w-3.5 text-[var(--star)]" />
-                    <span>Sabitlenmiş Repolar</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {allRepos
-                      .filter((r) => activeProfile.pinnedRepoIds.includes(r.id))
-                      .map((repo) => (
-                        <button
-                          key={`pin-${repo.id}`}
-                          type="button"
-                          onClick={() => {
-                            playTap(540);
-                            setSelectedRepoId(repo.id);
-                            setRepoTab('code');
-                          }}
-                          className="repo-card text-left rounded-2xl border border-[var(--star)]/35 bg-[var(--surface)] p-3.5 space-y-1"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="mono text-sm font-semibold text-[var(--link)] truncate">
-                              {repo.name}
-                            </span>
-                            <span className="text-[11px] text-[var(--muted)] shrink-0">
-                              {repo.language}
-                            </span>
-                          </div>
-                          <p className="text-xs text-[var(--muted)] truncate m-0">
-                            {repo.description}
-                          </p>
-                        </button>
-                      ))}
-                  </div>
-                </section>
+                <div className="min-w-0">
+                  <h1 className="m-0 text-xl md:text-2xl font-bold tracking-tight text-[var(--fg)] leading-tight truncate">
+                    {displayProfileName}
+                  </h1>
+                  <p className="m-0 text-base md:text-lg font-light text-[var(--muted)] truncate">
+                    {displayProfileHandle}
+                  </p>
+                </div>
+              </div>
+
+              <p className="m-0 text-sm leading-relaxed text-[var(--fg)]/90">
+                {activeProfile?.bio ||
+                  'Kişisel repolar, MyBB temaları, açık kaynak projeler, Gist snippet’ler ve canlı Kod Lab.'}
+              </p>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  playTap(560);
+                  const activeUser = await ensureSignedIn();
+                  if (activeUser) setShowProfileModal(true);
+                }}
+                className="gh-btn w-full h-8 px-3"
+              >
+                <UserRound className="h-3.5 w-3.5 text-[var(--muted)]" />
+                <span>Edit profile</span>
+              </button>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileTab('repositories');
+                    setHomeFilter('all');
+                  }}
+                  className="inline-flex items-center gap-1 hover:text-[var(--link)]"
+                >
+                  <FolderGit2 className="h-3.5 w-3.5" />
+                  <strong className="text-[var(--fg)]">{allRepos.length}</strong> repositories
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileTab('stars');
+                    setHomeFilter('starred');
+                  }}
+                  className="inline-flex items-center gap-1 hover:text-[var(--link)]"
+                >
+                  <Star className="h-3.5 w-3.5" />
+                  <strong className="text-[var(--fg)]">{userStarredRepoIds.size}</strong> stars
+                </button>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1">
+                  <GitCommitHorizontal className="h-3.5 w-3.5" />
+                  <strong className="text-[var(--fg)]">{allCommits.length}</strong> commits
+                </span>
+              </div>
+
+              {activeProfile && (
+                <div className="space-y-1.5 text-xs text-[var(--fg)]/90 pt-1">
+                  {activeProfile.location && (
+                    <div className="flex items-center gap-2 text-[var(--muted)]">
+                      <MapPin className="h-3.5 w-3.5 shrink-0" />
+                      <span className="text-[var(--fg)]">{activeProfile.location}</span>
+                    </div>
+                  )}
+                  {activeProfile.githubHandle && (
+                    <a
+                      href={`https://github.com/${activeProfile.githubHandle}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-2 text-[var(--fg)] no-underline hover:text-[var(--link)] hover:underline"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                      <span className="truncate">github.com/{activeProfile.githubHandle}</span>
+                    </a>
+                  )}
+                  {activeProfile.websiteUrl && (
+                    <a
+                      href={activeProfile.websiteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-2 text-[var(--fg)] no-underline hover:text-[var(--link)] hover:underline"
+                    >
+                      <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                      <span className="truncate">
+                        {activeProfile.websiteUrl.replace(/^https?:\/\//, '')}
+                      </span>
+                    </a>
+                  )}
+                </div>
               )}
 
-            <ContributionGraph timestamps={contributionTimestamps} />
-
-            <ActivityFeed
-              repos={allRepos}
-              commits={allCommits}
-              onOpenRepo={(repoId, tab) => {
-                setSelectedRepoId(repoId);
-                setRepoTab(tab || 'code');
-                setSelectedFileId(null);
-              }}
-            />
-
-            {/* Search & Filter Controls */}
-            <section className="space-y-3">
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
-                  <input
-                    id="repo-search"
-                    type="search"
-                    value={searchText}
-                    onChange={(e) => setSearchText(e.target.value)}
-                    placeholder="Repo, etiket veya dil ara..."
-                    className="w-full min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--surface)] pl-10 pr-3.5 py-2 text-sm text-[var(--fg)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--link)]"
+              {(allRepos.length > 0 || allSnippets.length > 0) && (
+                <div className="border-t border-[var(--border)] pt-3">
+                  <LanguageBar
+                    title="Diller"
+                    languages={[
+                      ...allRepos.map((r) => r.language),
+                      ...allSnippets.map((s) => s.language)
+                    ]}
                   />
                 </div>
-
-                <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 text-xs shrink-0">
-                  {(
-                    [
-                      ['all', 'Tümü'],
-                      ['mine', 'Benimkiler'],
-                      ['starred', 'Yıldızlı']
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => {
-                        playTap(500);
-                        setHomeFilter(id);
-                      }}
-                      className="btn-spring flex-1 sm:flex-none rounded-lg px-3 py-2 font-medium transition-colors"
-                      style={{
-                        backgroundColor:
-                          homeFilter === id ? 'var(--surface-2)' : 'transparent',
-                        color:
-                          homeFilter === id ? 'var(--fg)' : 'var(--muted)'
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {availableLanguages.length > 2 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 whitespace-nowrap">
-                  {availableLanguages.map((lang) => (
-                    <button
-                      key={lang}
-                      type="button"
-                      onClick={() => {
-                        playTap(480);
-                        setLangFilter(lang);
-                      }}
-                      className="btn-spring inline-flex min-h-[32px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium"
-                      style={{
-                        borderColor:
-                          langFilter === lang ? 'var(--link)' : 'var(--border)',
-                        backgroundColor:
-                          langFilter === lang
-                            ? 'var(--surface-2)'
-                            : 'var(--surface)',
-                        color:
-                          langFilter === lang ? 'var(--fg)' : 'var(--muted)'
-                      }}
-                    >
-                      {lang !== 'Tümü' && (
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{
-                            backgroundColor:
-                              LANGUAGE_COLORS[lang] || 'var(--accent)'
-                          }}
-                        />
-                      )}
-                      <span>{lang}</span>
-                    </button>
-                  ))}
-                </div>
               )}
-            </section>
+            </aside>
 
-            {/* Repo Cards Grid */}
-            <section aria-label="Repolar" className="space-y-3">
-              {!reposLoaded ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {[0, 1].map((n) => (
-                    <div
-                      key={n}
-                      className="skeleton h-36 rounded-2xl border border-[var(--border)]"
-                    />
-                  ))}
-                </div>
-              ) : filteredRepos.length === 0 ? (
-                <div className="rounded-3xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)]/60 p-8 text-center space-y-3 animate-spring">
-                  <FolderGit2 className="mx-auto h-9 w-9 text-[var(--muted)]" />
-                  <h2 className="text-base font-semibold text-[var(--fg)]">
-                    {allRepos.length === 0
-                      ? 'Henüz hiç repo yok'
-                      : 'Filtreye uyan repo bulunamadı'}
-                  </h2>
-                  <p className="mx-auto max-w-sm text-xs leading-relaxed text-[var(--muted)]">
-                    {allRepos.length === 0
-                      ? 'İlk reponu aç ya da tek tıkla örnek repolar, 5 hazır kod snippet’i ve kaynaklarla kütüphaneni kur.'
-                      : 'Aramayı temizleyerek tüm repoları görebilirsin.'}
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {/* Right Column: Overview OR Repositories / Stars */}
+            <div className="min-w-0 space-y-6">
+              {profileTab === 'overview' ? (
+                <>
+                  {/* Pinned / Popular Repositories (2-column GitHub Grid) */}
+                  <section className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="m-0 flex items-center gap-1.5 text-base font-normal text-[var(--fg)]">
+                        {activeProfile &&
+                        activeProfile.pinnedRepoIds.length > 0 &&
+                        allRepos.some((r) =>
+                          activeProfile.pinnedRepoIds.includes(r.id)
+                        ) ? (
+                          <>
+                            <Pin className="h-4 w-4 text-[var(--muted)]" />
+                            <span>Pinned</span>
+                          </>
+                        ) : (
+                          <span>Popular repositories</span>
+                        )}
+                      </h2>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          id="open-new-repo-btn"
+                          type="button"
+                          onClick={async () => {
+                            playTap(600);
+                            const activeUser = await ensureSignedIn();
+                            if (activeUser) setShowNewRepo(true);
+                          }}
+                          className="gh-btn-green h-7 px-2.5"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>New</span>
+                        </button>
+                        <button
+                          id="open-github-import-btn"
+                          type="button"
+                          onClick={async () => {
+                            playTap(600);
+                            const activeUser = await ensureSignedIn();
+                            if (activeUser) setShowGitHubImport(true);
+                          }}
+                          className="gh-btn h-7 px-2.5"
+                        >
+                          <DownloadCloud className="h-3.5 w-3.5 text-[var(--muted)]" />
+                          <span>Import</span>
+                        </button>
+                        {(allRepos.length === 0 || allSnippets.length === 0) && (
+                          <button
+                            type="button"
+                            disabled={seeding}
+                            onClick={handleSeedLibrary}
+                            className="gh-btn h-7 px-2.5 disabled:opacity-60"
+                          >
+                            <Sparkles className="h-3.5 w-3.5 text-[var(--star)]" />
+                            <span>{seeding ? 'Kuruluyor...' : 'Örnek Kur'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {!reposLoaded ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        {[0, 1, 2, 3].map((n) => (
+                          <div
+                            key={n}
+                            className="skeleton h-28 rounded-md border border-[var(--border)]"
+                          />
+                        ))}
+                      </div>
+                    ) : allRepos.length === 0 ? (
+                      <div className="rounded-md border border-dashed border-[var(--border)] bg-[var(--surface)] p-8 text-center space-y-3">
+                        <FolderGit2 className="mx-auto h-8 w-8 text-[var(--muted)]" />
+                        <p className="m-0 text-sm text-[var(--muted)]">
+                          Henüz bir repository yok. İlk reponu oluştur veya GitHub’dan içe aktar.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        {(activeProfile &&
+                        activeProfile.pinnedRepoIds.length > 0 &&
+                        allRepos.some((r) =>
+                          activeProfile.pinnedRepoIds.includes(r.id)
+                        )
+                          ? allRepos.filter((r) =>
+                              activeProfile.pinnedRepoIds.includes(r.id)
+                            )
+                          : allRepos.slice(0, 6)
+                        ).map((repo) => {
+                          const stars = starCountByRepo.get(repo.id) || 0;
+                          return (
+                            <div
+                              key={repo.id}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => {
+                                playTap(520);
+                                setSelectedRepoId(repo.id);
+                                setRepoTab('code');
+                                setSelectedFileId(null);
+                                setEditingReadme(false);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setSelectedRepoId(repo.id);
+                                  setRepoTab('code');
+                                }
+                              }}
+                              className="cursor-pointer rounded-md border border-[var(--border)] bg-[var(--bg)] p-4 flex flex-col justify-between gap-3 hover:border-[var(--border-strong)] transition-colors"
+                            >
+                              <div className="space-y-1.5 min-w-0">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                                    <span className="text-sm font-semibold text-[var(--link)] hover:underline truncate">
+                                      {repo.name}
+                                    </span>
+                                  </div>
+                                  <span className="shrink-0 rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)]">
+                                    {repo.isPublic ? 'Public' : 'Private'}
+                                  </span>
+                                </div>
+                                <p className="m-0 text-xs text-[var(--muted)] line-clamp-2 leading-relaxed">
+                                  {repo.description || 'Açıklama yok'}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-4 text-xs text-[var(--muted)]">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span
+                                    className="h-2.5 w-2.5 rounded-full"
+                                    style={{
+                                      backgroundColor:
+                                        LANGUAGE_COLORS[repo.language] ||
+                                        'var(--link)'
+                                    }}
+                                  />
+                                  <span>{repo.language}</span>
+                                </span>
+                                {stars > 0 && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <Star className="h-3 w-3" />
+                                    <span>{stars}</span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* GitHub Contributions Heatmap */}
+                  <ContributionGraph timestamps={contributionTimestamps} />
+
+                  {/* GitHub Contribution Activity */}
+                  <ActivityFeed
+                    repos={allRepos}
+                    commits={allCommits}
+                    onOpenRepo={(repoId, tab) => {
+                      setSelectedRepoId(repoId);
+                      setRepoTab(tab || 'code');
+                      setSelectedFileId(null);
+                    }}
+                  />
+                </>
+              ) : (
+                /* GitHub Repositories / Stars Tab */
+                <section aria-label="Repositories" className="space-y-4">
+                  {/* GitHub Find a repository bar */}
+                  <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-4">
+                    <div className="relative flex-1 min-w-[200px]">
+                      <input
+                        id="repo-search"
+                        type="search"
+                        value={searchText}
+                        onChange={(e) => setSearchText(e.target.value)}
+                        placeholder="Find a repository..."
+                        className="w-full h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--fg)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--link)]"
+                      />
+                    </div>
+
+                    {profileTab === 'repositories' && (
+                      <select
+                        value={homeFilter}
+                        onChange={(e) =>
+                          setHomeFilter(e.target.value as 'all' | 'mine' | 'starred')
+                        }
+                        aria-label="Repo filtresi"
+                        className="gh-btn h-8 px-2.5 outline-none"
+                      >
+                        <option value="all">Type: All</option>
+                        <option value="mine">Type: Mine</option>
+                        <option value="starred">Type: Starred</option>
+                      </select>
+                    )}
+
+                    {availableLanguages.length > 1 && (
+                      <select
+                        value={langFilter}
+                        onChange={(e) => setLangFilter(e.target.value)}
+                        aria-label="Dil filtresi"
+                        className="gh-btn h-8 px-2.5 outline-none"
+                      >
+                        {availableLanguages.map((lang) => (
+                          <option key={lang} value={lang}>
+                            Language: {lang === 'Tümü' ? 'All' : lang}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
                     <button
                       type="button"
                       onClick={async () => {
+                        playTap(600);
                         const activeUser = await ensureSignedIn();
                         if (activeUser) setShowNewRepo(true);
                       }}
-                      className="btn-spring min-h-[42px] rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)]"
+                      className="gh-btn-green h-8 px-3"
                     >
-                      + Yeni Repo
+                      <BookOpen className="h-3.5 w-3.5" />
+                      <span>New</span>
                     </button>
-                    {allRepos.length === 0 && (
-                      <button
-                        type="button"
-                        disabled={seeding}
-                        onClick={handleSeedLibrary}
-                        className="btn-spring min-h-[42px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-xs font-semibold text-[var(--fg)]"
-                      >
-                        {seeding ? 'Kuruluyor...' : 'Hazır Kütüphaneyi Kur'}
-                      </button>
-                    )}
                   </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {filteredRepos.map((repo, idx) => {
-                    const stars = starCountByRepo.get(repo.id) || 0;
-                    const starred = userStarredRepoIds.has(repo.id);
-                    return (
-                      <div
-                        key={repo.id}
-                        role="button"
-                        tabIndex={0}
-                        onPointerMove={handleCardPointerMove}
-                        onClick={() => {
-                          playTap(520);
-                          setSelectedRepoId(repo.id);
-                          setRepoTab('code');
-                          setSelectedFileId(null);
-                          setEditingReadme(false);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setSelectedRepoId(repo.id);
-                            setRepoTab('code');
-                          }
-                        }}
-                        className="repo-card animate-spring cursor-pointer rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 flex flex-col justify-between gap-3"
-                        style={{ animationDelay: `${idx * 50}ms` }}
-                      >
-                        <div className="space-y-2 min-w-0">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
-                                <span className="truncate">{repo.ownerName}</span>
-                                <span>/</span>
-                              </div>
-                              <h3 className="mono text-base font-semibold text-[var(--link)] truncate">
-                                {repo.name}
-                              </h3>
-                            </div>
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
-                              {repo.isPublic ? (
-                                <Globe className="h-3 w-3 text-[var(--accent)]" />
-                              ) : (
-                                <Lock className="h-3 w-3 text-[var(--star)]" />
-                              )}
-                              <span>{repo.isPublic ? 'Açık' : 'Gizli'}</span>
-                            </span>
-                          </div>
 
-                          <p className="text-xs leading-relaxed text-[var(--muted)] line-clamp-2">
-                            {repo.description}
-                          </p>
-
-                          {repo.tags && repo.tags.length > 0 && (
-                            <div className="flex flex-wrap gap-1 pt-0.5">
-                              {repo.tags.slice(0, 4).map((tag) => (
-                                <span
-                                  key={tag}
-                                  className="mono rounded-md bg-[var(--bg)] border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--link)]"
-                                >
-                                  #{tag}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border)]/70 text-xs">
-                          <div className="flex items-center gap-3 text-[var(--muted)] min-w-0">
-                            <span className="inline-flex items-center gap-1.5 truncate">
-                              <span
-                                className="h-2.5 w-2.5 shrink-0 rounded-full"
-                                style={{
-                                  backgroundColor:
-                                    LANGUAGE_COLORS[repo.language] ||
-                                    'var(--accent)'
-                                }}
-                              />
-                              <span className="truncate">{repo.language}</span>
-                            </span>
-                            <span className="text-[11px] shrink-0">
-                              {formatRelativeTimeTr(repo.updatedAt)}
-                            </span>
-                          </div>
-
+                  {/* Authentic GitHub Hairline-Divided Repository List */}
+                  {!reposLoaded ? (
+                    <div className="space-y-3">
+                      {[0, 1, 2].map((n) => (
+                        <div
+                          key={n}
+                          className="skeleton h-24 rounded-md border border-[var(--border)]"
+                        />
+                      ))}
+                    </div>
+                  ) : filteredRepos.length === 0 ? (
+                    <div className="rounded-md border border-dashed border-[var(--border)] bg-[var(--surface)] p-8 text-center space-y-3">
+                      <FolderGit2 className="mx-auto h-8 w-8 text-[var(--muted)]" />
+                      <h2 className="m-0 text-sm font-semibold text-[var(--fg)]">
+                        {profileTab === 'stars'
+                          ? 'Henüz yıldızladığın repo yok'
+                          : 'Eşleşen repository bulunamadı'}
+                      </h2>
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const activeUser = await ensureSignedIn();
+                            if (activeUser) setShowNewRepo(true);
+                          }}
+                          className="gh-btn-green h-8 px-3"
+                        >
+                          + New repository
+                        </button>
+                        {allRepos.length === 0 && (
                           <button
                             type="button"
-                            onClick={(e) => handleToggleStar(repo, e)}
-                            className="btn-spring inline-flex min-h-[32px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs font-medium"
-                            style={{
-                              color: starred ? 'var(--star)' : 'var(--muted)',
-                              borderColor: starred
-                                ? 'color-mix(in srgb, var(--star) 45%, var(--border))'
-                                : 'var(--border)'
-                            }}
-                            aria-label="Repoyu yıldızla"
+                            disabled={seeding}
+                            onClick={handleSeedLibrary}
+                            className="gh-btn h-8 px-3"
                           >
-                            <Star
-                              className={`h-3.5 w-3.5 ${
-                                poppedStarRepo === repo.id ? 'star-pop' : ''
-                              }`}
-                              fill={starred ? 'currentColor' : 'none'}
-                            />
-                            <span className="mono">{stars}</span>
+                            {seeding ? 'Kuruluyor...' : 'Hazır Kütüphaneyi Kur'}
                           </button>
-                        </div>
+                        )}
                       </div>
-                    );
-                  })}
-                </div>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[var(--border)]">
+                      {filteredRepos.map((repo) => {
+                        const stars = starCountByRepo.get(repo.id) || 0;
+                        const starred = userStarredRepoIds.has(repo.id);
+                        return (
+                          <div
+                            key={repo.id}
+                            className="py-5 first:pt-1 flex items-start justify-between gap-4"
+                          >
+                            <div className="space-y-2 min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playTap(520);
+                                    setSelectedRepoId(repo.id);
+                                    setRepoTab('code');
+                                    setSelectedFileId(null);
+                                    setEditingReadme(false);
+                                  }}
+                                  className="text-lg font-semibold text-[var(--link)] hover:underline text-left truncate"
+                                >
+                                  {repo.name}
+                                </button>
+                                <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)]">
+                                  {repo.isPublic ? 'Public' : 'Private'}
+                                </span>
+                              </div>
+
+                              {repo.description && (
+                                <p className="m-0 text-xs sm:text-sm text-[var(--muted)] max-w-2xl leading-relaxed">
+                                  {repo.description}
+                                </p>
+                              )}
+
+                              {repo.tags && repo.tags.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                  {repo.tags.slice(0, 6).map((tag) => (
+                                    <span
+                                      key={tag}
+                                      className="rounded-full bg-[var(--link)]/12 px-2.5 py-0.5 text-[11px] font-medium text-[var(--link)]"
+                                    >
+                                      {tag}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--muted)] pt-1">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span
+                                    className="h-3 w-3 rounded-full"
+                                    style={{
+                                      backgroundColor:
+                                        LANGUAGE_COLORS[repo.language] ||
+                                        'var(--link)'
+                                    }}
+                                  />
+                                  <span>{repo.language}</span>
+                                </span>
+                                {stars > 0 && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <Star className="h-3.5 w-3.5" />
+                                    <span>{stars}</span>
+                                  </span>
+                                )}
+                                <span>Updated {formatRelativeTimeTr(repo.updatedAt)}</span>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={(e) => handleToggleStar(repo, e)}
+                              className="gh-btn h-7 px-3 shrink-0"
+                              style={{
+                                color: starred ? 'var(--star)' : 'var(--fg)'
+                              }}
+                              aria-label="Repoyu yıldızla"
+                            >
+                              <Star
+                                className={`h-3.5 w-3.5 ${
+                                  poppedStarRepo === repo.id ? 'star-pop' : ''
+                                }`}
+                                fill={starred ? 'currentColor' : 'none'}
+                              />
+                              <span>{starred ? 'Starred' : 'Star'}</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
               )}
-            </section>
-          </>
+            </div>
+          </div>
         )}
 
-        {/* SECTION: REPO DETAIL VIEW */}
+        {/* SECTION: GITHUB REPO DETAIL VIEW */}
         {section === 'repos' && selectedRepo && (
-          <div className="space-y-4 animate-spring">
-            <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTap(440);
-                      setSelectedRepoId(null);
-                      setSelectedFileId(null);
-                    }}
-                    className="btn-spring inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)]"
-                    aria-label="Repolara dön"
-                  >
-                    <ArrowLeft className="h-4 w-4" />
-                  </button>
-
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
-                      <span className="truncate">{selectedRepo.ownerName}</span>
-                      <span>/</span>
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px]">
-                        {selectedRepo.isPublic ? 'Açık' : 'Gizli'}
-                      </span>
-                    </div>
-                    <h1 className="mono text-lg sm:text-xl font-bold text-[var(--fg)] truncate">
-                      {selectedRepo.name}
-                    </h1>
-                    {selectedRepo.forkedFrom && (
-                      <div className="text-[11px] text-[var(--muted)]">
-                        Çatallandı: <span className="mono">{selectedRepo.forkedFrom}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playCommitSuccess();
-                      downloadRepoAsZip(selectedRepo.name, selectedRepo.readme, repoFiles);
-                      notify(`${selectedRepo.name}.zip indirildi!`);
-                    }}
-                    className="btn-spring inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs font-semibold text-[var(--fg)]"
-                    aria-label="Repoyu ZIP olarak indir"
-                    title="Tüm repoyu ZIP olarak indir"
-                  >
-                    <FolderArchive className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    <span className="hidden sm:inline">ZIP</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleExportRepo(selectedRepo)}
-                    className="btn-spring inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)]"
-                    aria-label="Repoyu JSON olarak indir"
-                    title="Repoyu dışa aktar (JSON)"
-                  >
-                    <Download className="h-4 w-4" />
-                  </button>
-
-                  {selectedRepo.isPublic && (
-                    <button
-                      type="button"
-                      disabled={forking}
-                      onClick={() => handleForkRepo(selectedRepo)}
-                      className="btn-spring inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs font-semibold text-[var(--fg)] disabled:opacity-60"
-                    >
-                      <GitFork className="h-3.5 w-3.5 text-[var(--link)]" />
-                      <span>{forking ? '...' : 'Fork'}</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={(e) => handleToggleStar(selectedRepo, e)}
-                    className="btn-spring inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs font-semibold"
-                    style={{
-                      color: userStarredRepoIds.has(selectedRepo.id)
-                        ? 'var(--star)'
-                        : 'var(--fg)'
-                    }}
-                  >
-                    <Star
-                      className={`h-4 w-4 ${
-                        poppedStarRepo === selectedRepo.id ? 'star-pop' : ''
-                      }`}
-                      fill={
-                        userStarredRepoIds.has(selectedRepo.id)
-                          ? 'currentColor'
-                          : 'none'
-                      }
-                    />
-                    <span className="mono">
-                      {starCountByRepo.get(selectedRepo.id) || 0}
-                    </span>
-                  </button>
-
-                  {isSelectedRepoOwner && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteRepo(selectedRepo)}
-                      className="btn-spring inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--danger)]"
-                      aria-label="Repoyu sil"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <p className="text-xs sm:text-sm text-[var(--muted)] leading-relaxed">
-                {selectedRepo.description}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2.5 text-xs text-[var(--muted)]">
-                <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] px-2.5 py-1 mono text-[var(--fg)]">
-                  <GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  {selectedRepo.defaultBranch}
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{
-                      backgroundColor:
-                        LANGUAGE_COLORS[selectedRepo.language] || 'var(--accent)'
-                    }}
-                  />
-                  {selectedRepo.language}
-                </span>
-                {(selectedRepo.tags || []).map((tag) => (
-                  <span
-                    key={tag}
-                    className="mono rounded-md bg-[var(--bg)] border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--link)]"
-                  >
-                    #{tag}
-                  </span>
-                ))}
-              </div>
-
-              {repoFiles.length > 0 && (
-                <div className="pt-1">
-                  <LanguageBar languages={repoFiles.map((f) => f.language)} />
-                </div>
-              )}
-            </section>
-
-            {/* Sliding-Pill Repo Tabs */}
-            <div
-              ref={tabBarRef}
-              className="relative flex items-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1 text-xs overflow-x-auto"
-            >
-              <div
-                ref={tabIndicatorRef}
-                className="tab-slider pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-[var(--surface-2)]"
-                aria-hidden="true"
-              />
-              {(
-                [
-                  ['code', 'Kod', Code2, repoFiles.length],
-                  ['commits', 'Commit', GitCommitHorizontal, selectedRepoCommits.length],
-                  ['prs', 'PR', GitPullRequest, repoPullRequests.filter((p) => p.status === 'open').length],
-                  ['issues', 'Issue', CircleDot, repoIssues.filter((i) => i.status === 'open').length],
-                  ['releases', 'Sürüm', Tag, repoReleases.length],
-                  ['readme', 'README', BookOpen, null]
-                ] as const
-              ).map(([id, label, Icon, count]) => (
+          <div className="space-y-4">
+            {/* Authentic GitHub Repo Title & Segmented Action Row */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <BookOpen className="h-4 w-4 shrink-0 text-[var(--muted)]" />
                 <button
-                  key={id}
                   type="button"
-                  data-tab={id}
                   onClick={() => {
-                    playTap(520);
-                    setRepoTab(id);
-                    if (id !== 'code') {
-                      setSelectedFileId(null);
-                      setShowUploadView(false);
-                    }
+                    playTap(440);
+                    setSelectedRepoId(null);
+                    setSelectedFileId(null);
+                    setShowUploadView(false);
                   }}
-                  className="relative z-10 flex flex-1 min-h-[40px] items-center justify-center gap-1 rounded-xl px-1.5 py-2 font-medium transition-colors whitespace-nowrap"
+                  className="text-base sm:text-lg font-normal text-[var(--link)] hover:underline truncate"
+                >
+                  {selectedRepo.ownerName}
+                </button>
+                <span className="text-[var(--muted)]">/</span>
+                <h1 className="m-0 text-base sm:text-lg font-bold text-[var(--link)] truncate">
+                  {selectedRepo.name}
+                </h1>
+                <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)]">
+                  {selectedRepo.isPublic ? 'Public' : 'Private'}
+                </span>
+                {selectedRepo.forkedFrom && (
+                  <span className="text-xs text-[var(--muted)]">
+                    forked from <span className="text-[var(--link)]">{selectedRepo.forkedFrom}</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playCommitSuccess();
+                    downloadRepoAsZip(selectedRepo.name, selectedRepo.readme, repoFiles);
+                    notify(`${selectedRepo.name}.zip indirildi!`);
+                  }}
+                  className="gh-btn h-7 px-2.5"
+                  title="Tüm repoyu ZIP olarak indir"
+                >
+                  <FolderArchive className="h-3.5 w-3.5 text-[var(--muted)]" />
+                  <span>ZIP</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleExportRepo(selectedRepo)}
+                  className="gh-btn h-7 px-2"
+                  aria-label="JSON indir"
+                  title="JSON olarak dışa aktar"
+                >
+                  <Download className="h-3.5 w-3.5 text-[var(--muted)]" />
+                </button>
+
+                {selectedRepo.isPublic && (
+                  <button
+                    type="button"
+                    disabled={forking}
+                    onClick={() => handleForkRepo(selectedRepo)}
+                    className="gh-btn h-7 px-2.5 disabled:opacity-60"
+                  >
+                    <GitFork className="h-3.5 w-3.5 text-[var(--muted)]" />
+                    <span>{forking ? '...' : 'Fork'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={(e) => handleToggleStar(selectedRepo, e)}
+                  className="gh-btn h-7 px-2.5"
                   style={{
-                    color: repoTab === id ? 'var(--fg)' : 'var(--muted)'
+                    color: userStarredRepoIds.has(selectedRepo.id)
+                      ? 'var(--star)'
+                      : 'var(--fg)'
                   }}
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline">{label}</span>
-                  {count !== null && (
-                    <span className="mono text-[11px] opacity-80">{count}</span>
-                  )}
+                  <Star
+                    className={`h-3.5 w-3.5 ${
+                      poppedStarRepo === selectedRepo.id ? 'star-pop' : ''
+                    }`}
+                    fill={
+                      userStarredRepoIds.has(selectedRepo.id)
+                        ? 'currentColor'
+                        : 'none'
+                    }
+                  />
+                  <span>
+                    {userStarredRepoIds.has(selectedRepo.id) ? 'Starred' : 'Star'}
+                  </span>
+                  <span className="gh-counter ml-0.5">
+                    {starCountByRepo.get(selectedRepo.id) || 0}
+                  </span>
                 </button>
-              ))}
+
+                {isSelectedRepoOwner && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteRepo(selectedRepo)}
+                    className="gh-btn h-7 px-2 text-[var(--danger)]"
+                    aria-label="Repoyu sil"
+                    title="Repoyu sil"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
             {repoTab === 'code' && (
@@ -3941,51 +4106,46 @@ export default function App() {
         )}
       </main>
 
-      {/* Sliding-Pill Floating Bottom Navigation */}
-      <nav
-        aria-label="Ana bölümler"
-        className="fixed bottom-3 left-0 right-0 z-30 px-4 pointer-events-none"
-      >
-        <div
-          ref={bottomNavRef}
-          className="pointer-events-auto relative mx-auto flex max-w-sm items-center rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)]/92 p-1.5 shadow-xl backdrop-blur-md"
+      {/* Authentic Minimal GitHub Footer */}
+      <footer className="mx-auto mt-10 flex w-full max-w-[1280px] flex-wrap items-center justify-center gap-x-5 gap-y-2 border-t border-[var(--border)] px-4 pt-6 text-xs text-[var(--muted)]">
+        <span className="inline-flex items-center gap-1.5">
+          <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current opacity-80" aria-hidden="true">
+            <path d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.58 7.18 9.97.52.1.72-.23.72-.5 0-.25-.01-1.08-.01-1.96-2.92.63-3.54-1.24-3.54-1.24-.48-1.21-1.17-1.53-1.17-1.53-.95-.65.07-.64.07-.64 1.06.07 1.61 1.09 1.61 1.09.94 1.61 2.46 1.14 3.06.87.1-.68.37-1.14.67-1.4-2.33-.27-4.78-1.17-4.78-5.19 0-1.15.41-2.09 1.08-2.82-.11-.27-.47-1.34.1-2.79 0 0 .88-.28 2.89 1.08a10.04 10.04 0 0 1 5.26 0c2-1.36 2.89-1.08 2.89-1.08.57 1.45.21 2.52.1 2.79.67.73 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.33.72.97.72 1.96 0 1.41-.01 2.55-.01 2.9 0 .28.19.61.73.5A10.5 10.5 0 0 0 22.5 12C22.5 6.2 17.8 1.5 12 1.5Z" />
+          </svg>
+          <span>© 2026 SamedHub</span>
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            setSection('repos');
+            setSelectedRepoId(null);
+            setProfileTab('repositories');
+          }}
+          className="hover:text-[var(--link)] hover:underline"
         >
-          <div
-            ref={bottomIndicatorRef}
-            className="tab-slider pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 rounded-xl bg-[var(--surface-2)]"
-            aria-hidden="true"
-          />
-          {(
-            [
-              ['repos', 'Repolar', FolderGit2],
-              ['snippets', 'Snippet', Code2],
-              ['tools', 'Araçlar', Wrench]
-            ] as const
-          ).map(([id, label, Icon]) => {
-            const active = section === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                data-nav={id}
-                onClick={() => {
-                  playTap(540);
-                  setSection(id);
-                  if (id !== 'repos') setSelectedRepoId(null);
-                }}
-                className="relative z-10 flex flex-1 min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold transition-colors"
-                style={{ color: active ? 'var(--fg)' : 'var(--muted)' }}
-              >
-                <Icon
-                  className="h-4 w-4 shrink-0"
-                  style={{ color: active ? 'var(--accent)' : 'currentColor' }}
-                />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+          Repositories
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSection('snippets');
+            setSelectedRepoId(null);
+          }}
+          className="hover:text-[var(--link)] hover:underline"
+        >
+          Gists
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSection('tools');
+            setSelectedRepoId(null);
+          }}
+          className="hover:text-[var(--link)] hover:underline"
+        >
+          Kod Lab
+        </button>
+      </footer>
 
       {/* Command Palette & Modals */}
       <CommandPalette
