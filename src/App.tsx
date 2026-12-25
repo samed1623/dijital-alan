@@ -34,7 +34,9 @@ import {
   LogIn,
   LogOut,
   MapPin,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Moon,
   Palette,
   Pin,
@@ -271,6 +273,8 @@ export default function App() {
     }
   }, [accent]);
 
+  const [appFullscreen, setAppFullscreen] = useState(false);
+
   useEffect(() => {
     const onPrompt = (e: Event) => {
       e.preventDefault();
@@ -279,6 +283,44 @@ export default function App() {
     window.addEventListener('beforeinstallprompt', onPrompt);
     return () => window.removeEventListener('beforeinstallprompt', onPrompt);
   }, []);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setAppFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
+  }, []);
+
+  const toggleAppFullscreen = async () => {
+    playTap(560);
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } else {
+        if (root.requestFullscreen) await root.requestFullscreen();
+        else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
+        else {
+          notify('Bu tarayıcıda tam ekran için Ana Ekrana Ekle (PWA) kullanabilirsin');
+        }
+      }
+    } catch {
+      notify('Tam ekran geçişi tarayıcı tarafından engellendi');
+    }
+  };
 
   // Load shared live Kod Lab project from ?lab=... URL
   useEffect(() => {
@@ -2169,7 +2211,7 @@ export default function App() {
     <div className="min-h-screen bg-[var(--bg)] text-[var(--fg)] pb-28">
       {/* Top Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/88 backdrop-blur-md">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 py-3">
+        <div className="mx-auto flex w-full max-w-[1600px] items-center justify-between gap-2 px-3 sm:px-6 lg:px-8 py-3">
           <button
             type="button"
             onClick={() => {
@@ -2216,6 +2258,20 @@ export default function App() {
               title="Renk Teması (Zümrüt / Okyanus / Kehribar / Mercan)"
             >
               <Palette className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleAppFullscreen}
+              className="btn-spring inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)]"
+              aria-label={appFullscreen ? 'Tam ekrandan çık' : 'Tam ekran yap'}
+              title={appFullscreen ? 'Tam ekrandan çık' : 'Siteyi tam ekran yap'}
+            >
+              {appFullscreen ? (
+                <Minimize2 className="h-4 w-4 text-[var(--accent)]" />
+              ) : (
+                <Maximize2 className="h-4 w-4" />
+              )}
             </button>
 
             <button
@@ -2306,7 +2362,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-3xl px-4 pt-5 space-y-5">
+      <main className="mx-auto w-full max-w-[1600px] px-3 sm:px-6 lg:px-8 pt-4 sm:pt-5 space-y-5">
         {errorBanner && (
           <div
             role="alert"

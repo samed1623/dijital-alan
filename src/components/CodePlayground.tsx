@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   BookmarkPlus,
@@ -320,13 +321,13 @@ loop();`
     </div>
   </div>
 </div>`,
-      css: `body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0d1117; color: #f0f6fc; font-family: system-ui, sans-serif; }
-.game { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.bar { width: 240px; display: flex; justify-content: space-between; font-size: 13px; color: #79c0ff; }
-canvas { background: #161b22; border: 1.5px solid #30363d; border-radius: 14px; }
-.pad { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.mid { display: flex; gap: 6px; }
-button { width: 46px; height: 36px; border-radius: 10px; border: 1px solid #30363d; background: #161b22; color: #3fb950; font-size: 15px; font-weight: 700; cursor: pointer; }
+      css: `body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: #0d1117; color: #f0f6fc; font-family: system-ui, sans-serif; padding: 12px; box-sizing: border-box; }
+.game { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; }
+.bar { width: min(86vw, 56dvh, 420px); display: flex; justify-content: space-between; font-size: clamp(13px, 2.2vw, 17px); color: #79c0ff; }
+canvas { width: min(86vw, 56dvh, 420px); height: min(86vw, 56dvh, 420px); image-rendering: pixelated; background: #161b22; border: 1.5px solid #30363d; border-radius: 14px; }
+.pad { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.mid { display: flex; gap: 8px; }
+button { width: clamp(48px, 14vw, 68px); height: clamp(40px, 10vw, 50px); border-radius: 12px; border: 1px solid #30363d; background: #161b22; color: #3fb950; font-size: 18px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
 button:active { background: #3fb950; color: #08130b; }`,
       js: `const ctx = document.getElementById('c').getContext('2d');
 const scoreEl = document.getElementById('score');
@@ -859,8 +860,23 @@ export function CodePlayground({
   const [autoRun, setAutoRun] = useState(true);
   const [showCdnBar, setShowCdnBar] = useState(false);
   const [viewportMode, setViewportMode] = useState<'full' | 'mobile'>('full');
-  const [splitLayout, setSplitLayout] = useState(false);
-  const [expandedPreview, setExpandedPreview] = useState(false);
+  const [splitLayout, setSplitLayout] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : false
+  );
+  const [autoFullscreen, setAutoFullscreen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('samedhub-kodlab-autofullscreen');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [outputFullscreen, setOutputFullscreen] = useState(false);
+  const [fsShowWebConsole, setFsShowWebConsole] = useState(false);
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 390,
+    h: typeof window !== 'undefined' ? window.innerHeight : 844
+  }));
   const [perfStats, setPerfStats] = useState<{ fps: number; nodes: number } | null>(null);
 
   const [webPreviewSrc, setWebPreviewSrc] = useState('');
@@ -902,6 +918,93 @@ export function CodePlayground({
   const jsIframeRef = useRef<HTMLIFrameElement | null>(null);
   const pyWorkerRef = useRef<Worker | null>(null);
   const pyRunningRef = useRef(false);
+  const fsStageRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const syncViewport = () => {
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', syncViewport);
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('orientationchange', syncViewport);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('samedhub-kodlab-autofullscreen', autoFullscreen ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [autoFullscreen]);
+
+  const deviceLabel =
+    viewport.w < 640 ? 'Mobil' : viewport.w < 1024 ? 'Tablet' : 'Masaüstü';
+  const orientationLabel = viewport.w >= viewport.h ? 'Yatay' : 'Dikey';
+
+  const enterNativeFullscreen = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    const target = el as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (target.requestFullscreen) {
+        const res = target.requestFullscreen();
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } else if (target.webkitRequestFullscreen) {
+        target.webkitRequestFullscreen();
+      }
+    } catch {
+      // CSS 100dvh fixed overlay acts as seamless fullscreen on iOS Safari & restricted iframes
+    }
+  }, []);
+
+  const exitNativeFullscreen = useCallback(() => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (doc.fullscreenElement && doc.exitFullscreen) {
+        doc.exitFullscreen().catch(() => {});
+      } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
+        doc.webkitExitFullscreen();
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const openOutputFullscreen = useCallback(() => {
+    setOutputFullscreen(true);
+    window.requestAnimationFrame(() => {
+      enterNativeFullscreen(fsStageRef.current);
+    });
+  }, [enterNativeFullscreen]);
+
+  const closeOutputFullscreen = useCallback(() => {
+    setOutputFullscreen(false);
+    setFsShowWebConsole(false);
+    exitNativeFullscreen();
+  }, [exitNativeFullscreen]);
+
+  useEffect(() => {
+    if (!outputFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeOutputFullscreen();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [outputFullscreen, closeOutputFullscreen]);
 
   // Auto-save draft
   useEffect(() => {
@@ -1128,15 +1231,32 @@ export function CodePlayground({
     playCommitSuccess();
     if (mode === 'web') {
       executeWeb(webFiles, cdnLibs);
-      onNotify('Web Stüdyo çalıştırıldı');
+      if (autoFullscreen) openOutputFullscreen();
+      else onNotify('Web Stüdyo çalıştırıldı');
     } else if (mode === 'py') {
       executePy(pyCode);
+      if (autoFullscreen) openOutputFullscreen();
     } else if (mode === 'md') {
-      onNotify('Önizleme güncel');
+      if (autoFullscreen) openOutputFullscreen();
+      else onNotify('Önizleme güncel');
     } else {
       executeJs(jsCode, tsMode);
+      if (autoFullscreen) openOutputFullscreen();
     }
-  }, [mode, webFiles, cdnLibs, pyCode, jsCode, tsMode, executeWeb, executePy, executeJs, onNotify]);
+  }, [
+    mode,
+    webFiles,
+    cdnLibs,
+    pyCode,
+    jsCode,
+    tsMode,
+    autoFullscreen,
+    executeWeb,
+    executePy,
+    executeJs,
+    openOutputFullscreen,
+    onNotify
+  ]);
 
   const handleReplSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1607,6 +1727,32 @@ export function CodePlayground({
             )}
           </button>
 
+          <button
+            type="button"
+            onClick={() => {
+              playTap(540);
+              const next = !autoFullscreen;
+              setAutoFullscreen(next);
+              onNotify(
+                next
+                  ? 'Tam ekran çalıştırma açık (cihaza otomatik uyarlanır)'
+                  : 'Satır içi çalıştırma modu'
+              );
+            }}
+            className="btn-spring inline-flex min-h-[36px] items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold"
+            style={{
+              borderColor: autoFullscreen ? 'var(--accent)' : 'var(--border)',
+              backgroundColor: autoFullscreen
+                ? 'color-mix(in srgb, var(--accent) 14%, var(--bg))'
+                : 'var(--bg)',
+              color: autoFullscreen ? 'var(--accent)' : 'var(--muted)'
+            }}
+            title="Çalıştırınca cihaza göre otomatik tam ekran aç"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+            <span className="hidden xs:inline sm:inline">Tam Ekran</span>
+          </button>
+
           {mode === 'py' && pyRunning && (
             <button
               type="button"
@@ -1619,17 +1765,19 @@ export function CodePlayground({
             </button>
           )}
 
-          {mode !== 'md' && (
-            <button
-              type="button"
-              onClick={handleRun}
-              className="btn-spring inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)]"
-              title="Çalıştır (Ctrl/Cmd + Enter)"
-            >
-              <Play className="h-3.5 w-3.5" fill="currentColor" />
-              <span>Çalıştır</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleRun}
+            className="btn-spring inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)]"
+            title={
+              mode === 'md'
+                ? 'Tam ekranda önizle'
+                : 'Çalıştır (Ctrl/Cmd + Enter)'
+            }
+          >
+            <Play className="h-3.5 w-3.5" fill="currentColor" />
+            <span>{mode === 'md' ? 'Önizle' : 'Çalıştır'}</span>
+          </button>
         </div>
       </div>
 
@@ -1836,6 +1984,7 @@ export function CodePlayground({
                     setCdnLibs(nextLibs);
                     setWebFiles(tpl.files);
                     executeWeb(tpl.files, nextLibs);
+                    if (autoFullscreen) openOutputFullscreen();
                   }}
                   className="btn-spring rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--fg)]"
                 >
@@ -1851,6 +2000,7 @@ export function CodePlayground({
                       playTap(520);
                       setPyCode(tpl.code);
                       executePy(tpl.code);
+                      if (autoFullscreen) openOutputFullscreen();
                     }}
                     className="btn-spring rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--fg)]"
                   >
@@ -1880,6 +2030,7 @@ export function CodePlayground({
                         setTsMode(tpl.ts);
                         setJsCode(tpl.code);
                         executeJs(tpl.code, tpl.ts);
+                        if (autoFullscreen) openOutputFullscreen();
                       }}
                       className="btn-spring rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs text-[var(--muted)] hover:text-[var(--fg)]"
                     >
@@ -2034,34 +2185,45 @@ export function CodePlayground({
                     type="button"
                     onClick={() => {
                       playTap(520);
-                      setExpandedPreview((v) => !v);
+                      openOutputFullscreen();
                     }}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--fg)]"
-                    aria-label="Önizleme boyutunu değiştir"
+                    className="btn-spring inline-flex h-6 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[10px] font-semibold text-[var(--accent)]"
+                    aria-label="Tam ekran aç"
+                    title="Cihaza uyumlu tam ekran aç"
                   >
-                    {expandedPreview ? (
-                      <Minimize2 className="h-3 w-3" />
-                    ) : (
-                      <Maximize2 className="h-3 w-3" />
-                    )}
+                    <Maximize2 className="h-3 w-3" />
+                    <span className="hidden sm:inline">Tam Ekran</span>
                   </button>
                 </div>
               </div>
 
               <div className="bg-[#090d14] flex justify-center">
-                <iframe
-                  ref={webIframeRef}
-                  title="Web Stüdyo Canlı Önizleme"
-                  sandbox="allow-scripts"
-                  srcDoc={webPreviewSrc}
-                  className={`border-0 bg-[#0d1117] transition-all ${
-                    expandedPreview ? 'h-[430px]' : splitLayout ? 'h-[310px]' : 'h-64'
-                  } ${
-                    viewportMode === 'mobile'
-                      ? 'w-[375px] max-w-full border-x border-[var(--border)]'
-                      : 'w-full'
-                  }`}
-                />
+                {outputFullscreen ? (
+                  <div className="flex h-64 w-full flex-col items-center justify-center gap-2 text-xs text-[var(--muted)]">
+                    <span>Tam ekran modunda çalışıyor</span>
+                    <button
+                      type="button"
+                      onClick={openOutputFullscreen}
+                      className="btn-spring rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-[var(--fg)]"
+                    >
+                      Tam Ekrana Dön
+                    </button>
+                  </div>
+                ) : (
+                  <iframe
+                    ref={webIframeRef}
+                    title="Web Stüdyo Canlı Önizleme"
+                    sandbox="allow-scripts"
+                    srcDoc={webPreviewSrc}
+                    className={`border-0 bg-[#0d1117] transition-all ${
+                      splitLayout ? 'h-[360px]' : 'h-64'
+                    } ${
+                      viewportMode === 'mobile'
+                        ? 'w-[375px] max-w-full border-x border-[var(--border)]'
+                        : 'w-full'
+                    }`}
+                  />
+                )}
               </div>
             </div>
           )}
@@ -2072,9 +2234,23 @@ export function CodePlayground({
                 <span>
                   {isSvgDoc ? 'Canlı SVG Önizleme' : 'Canlı Markdown Önizleme'}
                 </span>
-                <span className="mono text-[var(--star)]">
-                  {isSvgDoc ? 'diagram.svg' : 'README.md'}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="mono text-[var(--star)]">
+                    {isSvgDoc ? 'diagram.svg' : 'README.md'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTap(520);
+                      openOutputFullscreen();
+                    }}
+                    className="btn-spring inline-flex h-6 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[10px] font-semibold text-[var(--accent)]"
+                    aria-label="Tam ekran önizle"
+                    title="Tam ekranda aç"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                  </button>
+                </div>
               </div>
               {isSvgDoc ? (
                 <iframe
@@ -2148,6 +2324,19 @@ export function CodePlayground({
                       <Trash2 className="h-3 w-3" />
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTap(520);
+                      openOutputFullscreen();
+                    }}
+                    className="ml-1 btn-spring inline-flex h-6 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[10px] font-semibold text-[var(--accent)]"
+                    aria-label="Konsolu tam ekran aç"
+                    title="Çıktıyı cihaza uyumlu tam ekran aç"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                  </button>
                 </div>
               </div>
 
@@ -2272,6 +2461,282 @@ export function CodePlayground({
           )}
         </div>
       </div>
+
+      {/* Device-Adaptive Fullscreen Runner Stage (100% x 100dvh via Portal on document.body) */}
+      {outputFullscreen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={fsStageRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Tam Ekran Çalıştırma Alanı"
+            className="fixed inset-0 z-[9999] flex flex-col bg-[#090d14] text-[var(--fg)] fs-stage"
+          >
+          {/* Sleek Adaptive Fullscreen Top HUD */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)]/95 px-3 py-2 backdrop-blur-md shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(460);
+                  closeOutputFullscreen();
+                }}
+                className="btn-spring inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs font-semibold text-[var(--fg)]"
+                aria-label="Tam ekrandan çık"
+              >
+                <Minimize2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>Koda Dön</span>
+              </button>
+
+              <span className="mono hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--muted)]">
+                {viewport.w < 640 ? (
+                  <Smartphone className="h-3 w-3 text-[var(--link)]" />
+                ) : (
+                  <Monitor className="h-3 w-3 text-[var(--link)]" />
+                )}
+                <span>
+                  {deviceLabel} · {orientationLabel} · {viewport.w}×{viewport.h}
+                </span>
+              </span>
+
+              {mode === 'web' && perfStats && (
+                <span className="mono inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[10px] text-[var(--accent)]">
+                  <Activity className="h-3 w-3" />
+                  {perfStats.fps} FPS
+                </span>
+              )}
+
+              {mode === 'py' && (
+                <span className="mono text-[11px] text-[var(--muted)] truncate">
+                  {pyRunning ? 'Çalışıyor...' : pyStatus || 'Python 3.12'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {mode === 'web' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTap(520);
+                    setFsShowWebConsole((v) => !v);
+                  }}
+                  className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-semibold"
+                  style={{
+                    borderColor: fsShowWebConsole ? 'var(--accent)' : 'var(--border)',
+                    backgroundColor: 'var(--bg)',
+                    color: fsShowWebConsole ? 'var(--accent)' : 'var(--muted)'
+                  }}
+                >
+                  <Terminal className="h-3.5 w-3.5" />
+                  <span>Konsol ({logs.length})</span>
+                </button>
+              )}
+
+              {mode === 'py' && pyRunning && (
+                <button
+                  type="button"
+                  onClick={handleStopPython}
+                  className="btn-spring inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-[var(--danger)] px-3 py-1 text-xs font-semibold text-white"
+                >
+                  <Square className="h-3 w-3" fill="currentColor" />
+                  <span>Durdur</span>
+                </button>
+              )}
+
+              {mode !== 'md' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playCommitSuccess();
+                    if (mode === 'web') executeWeb(webFiles, cdnLibs);
+                    else if (mode === 'py') executePy(pyCode);
+                    else executeJs(jsCode, tsMode);
+                  }}
+                  className="btn-spring inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)]"
+                >
+                  <Play className="h-3.5 w-3.5" fill="currentColor" />
+                  <span className="hidden xs:inline sm:inline">Yeniden</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Fullscreen Body Content */}
+          <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+            {mode === 'web' && (
+              <>
+                <iframe
+                  ref={webIframeRef}
+                  title="Web Stüdyo Tam Ekran Önizleme"
+                  sandbox="allow-scripts"
+                  srcDoc={webPreviewSrc}
+                  className="flex-1 w-full h-full border-0 bg-[#0d1117]"
+                />
+                {fsShowWebConsole && (
+                  <div className="border-t border-[var(--border)] bg-[var(--bg)] max-h-[36dvh] flex flex-col shrink-0">
+                    <div className="code-scroll flex-1 overflow-y-auto p-2.5 mono text-xs space-y-1">
+                      {filteredLogs.length === 0 ? (
+                        <p className="m-0 text-[var(--muted)]">Henüz konsol çıktısı yok.</p>
+                      ) : (
+                        filteredLogs.map((entry, idx) => (
+                          <div key={idx} className="flex items-start gap-2">
+                            <span className="text-[10px] text-[var(--muted)]/60 shrink-0">
+                              {entry.time}
+                            </span>
+                            <pre
+                              className="m-0 flex-1 whitespace-pre-wrap break-words font-inherit"
+                              style={{
+                                color:
+                                  entry.kind === 'error'
+                                    ? 'var(--danger)'
+                                    : entry.kind === 'warn'
+                                      ? 'var(--star)'
+                                      : entry.kind === 'info'
+                                        ? 'var(--accent)'
+                                        : entry.kind === 'repl'
+                                          ? 'var(--link)'
+                                          : 'var(--fg)'
+                              }}
+                            >
+                              {entry.text}
+                            </pre>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {mode === 'md' && (
+              isSvgDoc ? (
+                <iframe
+                  title="SVG Tam Ekran Önizleme"
+                  sandbox=""
+                  srcDoc={`<!DOCTYPE html><html><body style="margin:0;width:100vw;height:100dvh;display:grid;place-items:center;background:#090d14;padding:16px;box-sizing:border-box;">${mdCode}</body></html>`}
+                  className="flex-1 w-full h-full border-0 bg-[#090d14]"
+                />
+              ) : (
+                <div className="code-scroll flex-1 overflow-y-auto p-5 sm:p-8 mx-auto w-full max-w-4xl">
+                  <MarkdownView content={mdCode} />
+                </div>
+              )
+            )}
+
+            {(mode === 'py' || mode === 'js') && (
+              <>
+                <div className="code-scroll flex-1 overflow-auto p-4 sm:p-6 mono flex flex-col justify-center items-center">
+                  <div className="w-full max-w-5xl space-y-2">
+                    {filteredLogs.length === 0 ? (
+                      <p className="text-center text-sm text-[var(--muted)] m-0">
+                        {mode === 'py'
+                          ? pyRunning
+                            ? 'Python 3.12 çalışıyor...'
+                            : pyReady
+                              ? 'Çıktı bekleniyor...'
+                              : `${pyStatus || 'Python 3.12 hazırlanıyor...'}`
+                          : 'Çalıştırılıyor...'}
+                      </p>
+                    ) : (
+                      filteredLogs.map((entry, idx) => {
+                        const isPyAscii = mode === 'py' && entry.kind === 'log';
+                        return (
+                          <div
+                            key={idx}
+                            className={
+                              isPyAscii
+                                ? 'flex justify-center'
+                                : 'flex items-start gap-2 border-b border-[var(--border)]/40 pb-1.5 last:border-b-0'
+                            }
+                          >
+                            {!isPyAscii && (
+                              <span className="text-[11px] text-[var(--muted)]/60 shrink-0 pt-0.5">
+                                {entry.time}
+                              </span>
+                            )}
+                            <pre
+                              className={`m-0 font-inherit ${
+                                isPyAscii
+                                  ? 'whitespace-pre overflow-x-auto max-w-full'
+                                  : 'flex-1 whitespace-pre-wrap break-words text-sm'
+                              }`}
+                              style={{
+                                ...(isPyAscii
+                                  ? {
+                                      fontSize: 'clamp(11px, 2.5vw, 22px)',
+                                      lineHeight: 1.32
+                                    }
+                                  : {}),
+                                color:
+                                  entry.kind === 'error'
+                                    ? 'var(--danger)'
+                                    : entry.kind === 'warn'
+                                      ? 'var(--star)'
+                                      : entry.kind === 'info'
+                                        ? 'var(--accent)'
+                                        : entry.kind === 'table' || entry.kind === 'repl'
+                                          ? 'var(--link)'
+                                          : 'var(--fg)'
+                              }}
+                            >
+                              {entry.text}
+                            </pre>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                {/* Pinned Fullscreen Interactive REPL */}
+                <form
+                  onSubmit={handleReplSubmit}
+                  className="flex items-center gap-2 border-t border-[var(--border)] bg-[var(--surface)]/95 px-3 py-2.5 shrink-0"
+                >
+                  <span className="mono text-sm font-bold text-[var(--accent)] shrink-0">
+                    {mode === 'py' ? '>>>' : '>'}
+                  </span>
+                  <input
+                    type="text"
+                    value={replInput}
+                    onChange={(e) => setReplInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowUp' && replHistory.length > 0) {
+                        e.preventDefault();
+                        const next = Math.min(replHistPtr + 1, replHistory.length - 1);
+                        setReplHistPtr(next);
+                        setReplInput(replHistory[next]);
+                      } else if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        const next = replHistPtr - 1;
+                        setReplHistPtr(next);
+                        setReplInput(next >= 0 ? replHistory[next] : '');
+                      }
+                    }}
+                    placeholder={
+                      mode === 'py'
+                        ? 'Python REPL komutu yaz...'
+                        : 'JS/TS REPL komutu yaz...'
+                    }
+                    className="mono flex-1 min-w-0 bg-transparent text-sm text-[var(--fg)] placeholder:text-[var(--muted)]/70 outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="btn-spring inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)]"
+                    aria-label="REPL ifadesini çalıştır"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </form>
+              </>
+            )}
+          </div>
+        </div>,
+          document.body
+        )}
     </section>
   );
 }

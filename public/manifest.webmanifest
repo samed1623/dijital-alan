@@ -4,9 +4,10 @@
   "description": "Mobilden yönetilebilen kişisel GitHub klonu, snippet kütüphanesi, Kod Lab ve geliştirici araçları.",
   "start_url": "/",
   "display": "standalone",
+  "display_override": ["fullscreen", "standalone"],
   "background_color": "#0D1117",
   "theme_color": "#0D1117",
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "lang": "tr",
   "icons": [
     {
