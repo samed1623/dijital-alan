@@ -49,7 +49,6 @@ import {
   Sun,
   Tag,
   Trash2,
-  Upload,
   UserRound,
   Volume2,
   VolumeX,
@@ -100,7 +99,7 @@ import {
   setSoundEnabled
 } from './utils/sound';
 import { downloadRepoAsZip } from './utils/zip';
-import { prepareUploadedFiles } from './utils/unzip';
+import type { PreparedUploadFile } from './utils/unzip';
 import { decodeLabShare } from './utils/labShare';
 import { HeroWave } from './components/HeroWave';
 import { ContributionGraph } from './components/ContributionGraph';
@@ -123,6 +122,7 @@ import { CreateReleaseModal } from './components/ReleaseModal';
 import { CommitDiffView } from './components/CommitDiffView';
 import { PullRequestModal } from './components/PullRequestModal';
 import { FileTreeView } from './components/FileTreeView';
+import { GitHubUploadView } from './components/GitHubUploadView';
 import { CodeShotModal, type CodeShotPayload } from './components/CodeShotModal';
 import { ActivityFeed } from './components/ActivityFeed';
 import { ReadmeEditor } from './components/ReadmeEditor';
@@ -226,7 +226,8 @@ export default function App() {
   const [codeShotPayload, setCodeShotPayload] = useState<CodeShotPayload | null>(null);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<string>('');
-  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [repoDir, setRepoDir] = useState<string>('');
+  const [showUploadView, setShowUploadView] = useState(false);
   const [mergingPrId, setMergingPrId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [forking, setForking] = useState(false);
@@ -247,12 +248,15 @@ export default function App() {
   };
 
   const toastTimerRef = useRef<number | null>(null);
-  const uploadInputRef = useRef<HTMLInputElement | null>(null);
-  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const tabBarRef = useRef<HTMLDivElement | null>(null);
   const tabIndicatorRef = useRef<HTMLDivElement | null>(null);
   const bottomNavRef = useRef<HTMLDivElement | null>(null);
   const bottomIndicatorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setRepoDir('');
+    setShowUploadView(false);
+  }, [selectedRepoId]);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -1890,9 +1894,17 @@ export default function App() {
     }
   };
 
-  // Upload local files, entire folders, or .zip archives (e.g. MyBB themes) directly into selected repo
-  const processIncomingFiles = async (fileList: FileList | File[]) => {
-    if (!fileList || fileList.length === 0 || !selectedRepo) return;
+  // Commit staged files from GitHub-style Upload files page into selected repo
+  const handleCommitStagedUpload = async ({
+    files: prepared,
+    commitTitle,
+    commitDescription
+  }: {
+    files: PreparedUploadFile[];
+    commitTitle: string;
+    commitDescription: string;
+  }) => {
+    if (!prepared || prepared.length === 0 || !selectedRepo) return;
     const activeUser = await ensureSignedIn();
     if (!activeUser || activeUser.uid !== selectedRepo.ownerId) {
       notify('Sadece repo sahibi dosya yükleyebilir');
@@ -1900,23 +1912,18 @@ export default function App() {
     }
 
     setUploadingFiles(true);
-    setUploadProgress('Dosyalar ve ZIP arşivi hazırlanıyor...');
+    setUploadProgress(`Yükleme başlatılıyor (0/${prepared.length})...`);
     let uploadedCount = 0;
     let totalAdditions = 0;
     let totalDeletions = 0;
     const now = new Date().toISOString();
+    const baseCommitMsg = (
+      commitDescription
+        ? `${commitTitle} — ${commitDescription}`
+        : commitTitle
+    ).slice(0, 140);
 
     try {
-      const { files: prepared, skipped, sourceLabel } = await prepareUploadedFiles(fileList);
-
-      if (prepared.length === 0) {
-        const reason = skipped[0]
-          ? `${skipped[0].name}: ${skipped[0].reason}`
-          : 'Yüklenecek uygun dosya bulunamadı';
-        notify(reason);
-        return;
-      }
-
       const bulkMode = prepared.length > 3;
       const existingByPath = new Map(repoFiles.map((rf) => [rf.path, rf]));
 
@@ -1925,16 +1932,12 @@ export default function App() {
         setUploadProgress(`Yükleniyor (${i + 1}/${prepared.length}): ${item.path}`);
         const lang = detectLanguageFromPath(item.path);
         const existing = existingByPath.get(item.path);
-        const msg = (
-          existing
-            ? `${item.path} güncellendi`
-            : `${item.path} yüklendi`
-        ).slice(0, 140);
+        const fileCommitMsg = baseCommitMsg || (existing ? `${item.path} güncellendi` : `${item.path} yüklendi`).slice(0, 140);
 
         if (existing) {
           await updateDoc(doc(db, 'files', existing.id), {
             content: item.content,
-            commitMessage: msg,
+            commitMessage: fileCommitMsg,
             updatedAt: now
           });
         } else {
@@ -1945,7 +1948,7 @@ export default function App() {
             path: item.path,
             content: item.content,
             language: lang,
-            commitMessage: msg,
+            commitMessage: fileCommitMsg,
             updatedAt: now
           });
         }
@@ -1960,7 +1963,7 @@ export default function App() {
             authorName: getDisplayHandle(activeUser),
             repoIsPublic: selectedRepo.isPublic,
             sha: generateShortSha(),
-            message: msg,
+            message: fileCommitMsg,
             filePath: item.path,
             additions: diff.additions,
             deletions: diff.deletions,
@@ -1968,7 +1971,9 @@ export default function App() {
             createdAt: now
           });
         } else {
-          totalAdditions += item.isBinary ? 1 : Math.min(2000, item.content.split('\n').length);
+          totalAdditions += item.isBinary
+            ? 1
+            : Math.min(2000, item.content.split('\n').length);
           if (existing) totalDeletions += 1;
         }
         uploadedCount++;
@@ -1976,7 +1981,9 @@ export default function App() {
 
       if (uploadedCount > 0) {
         if (bulkMode) {
-          const summaryMsg = `${sourceLabel} yüklendi (${uploadedCount} dosya)`.slice(0, 155);
+          const summaryMsg = (
+            commitTitle || `${uploadedCount} dosya yüklendi`
+          ).slice(0, 155);
           await addDoc(collection(db, 'commits'), {
             repoId: selectedRepo.id,
             ownerId: activeUser.uid,
@@ -1993,11 +2000,8 @@ export default function App() {
 
         await updateDoc(doc(db, 'repos', selectedRepo.id), { updatedAt: now });
         playCommitSuccess();
-        if (skipped.length > 0) {
-          notify(`${uploadedCount} dosya yüklendi (${skipped.length} dosya sınır/tür nedeniyle atlandı)`);
-        } else {
-          notify(`${uploadedCount} dosya repoya yüklendi!`);
-        }
+        setShowUploadView(false);
+        notify(`${uploadedCount} dosya repoya commit edildi!`);
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'files');
@@ -2005,16 +2009,6 @@ export default function App() {
     } finally {
       setUploadingFiles(false);
       setUploadProgress('');
-    }
-  };
-
-  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-    try {
-      await processIncomingFiles(fileList);
-    } finally {
-      e.target.value = '';
     }
   };
 
@@ -3133,7 +3127,10 @@ export default function App() {
                   onClick={() => {
                     playTap(520);
                     setRepoTab(id);
-                    if (id !== 'code') setSelectedFileId(null);
+                    if (id !== 'code') {
+                      setSelectedFileId(null);
+                      setShowUploadView(false);
+                    }
                   }}
                   className="relative z-10 flex flex-1 min-h-[40px] items-center justify-center gap-1 rounded-xl px-1.5 py-2 font-medium transition-colors whitespace-nowrap"
                   style={{
@@ -3150,8 +3147,18 @@ export default function App() {
             </div>
 
             {repoTab === 'code' && (
-              <div className="space-y-3">
-                {selectedFile ? (
+              <div className="space-y-4">
+                {showUploadView ? (
+                  <GitHubUploadView
+                    repoName={selectedRepo.name}
+                    defaultBranch={selectedRepo.defaultBranch || 'main'}
+                    initialDir={repoDir}
+                    uploading={uploadingFiles}
+                    uploadProgress={uploadProgress}
+                    onCancel={() => setShowUploadView(false)}
+                    onCommitUpload={handleCommitStagedUpload}
+                  />
+                ) : selectedFile ? (
                   <CodeViewer
                     file={selectedFile}
                     canEdit={isSelectedRepoOwner}
@@ -3162,140 +3169,157 @@ export default function App() {
                     onCodeShot={setCodeShotPayload}
                   />
                 ) : (
-                  <div
-                    className={`space-y-3 rounded-2xl transition-all ${
-                      isDraggingFiles
-                        ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg)]'
-                        : ''
-                    }`}
-                    onDragOver={(e) => {
-                      if (!isSelectedRepoOwner) return;
-                      e.preventDefault();
-                      setIsDraggingFiles(true);
-                    }}
-                    onDragLeave={() => setIsDraggingFiles(false)}
-                    onDrop={(e) => {
-                      if (!isSelectedRepoOwner) return;
-                      e.preventDefault();
-                      setIsDraggingFiles(false);
-                      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                        void processIncomingFiles(e.dataTransfer.files);
-                      }
-                    }}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5">
-                      <span className="text-xs font-medium text-[var(--muted)]">
-                        Dosya Ağacı ({repoFiles.length})
-                      </span>
-                      {isSelectedRepoOwner && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <input
-                            ref={uploadInputRef}
-                            type="file"
-                            multiple
-                            onChange={handleUploadFiles}
-                            className="hidden"
-                          />
-                          <input
-                            ref={folderInputRef}
-                            type="file"
-                            multiple
-                            {...({
-                              webkitdirectory: '',
-                              directory: ''
-                            } as Record<string, string>)}
-                            onChange={handleUploadFiles}
-                            className="hidden"
-                          />
-                          <button
-                            type="button"
-                            disabled={uploadingFiles}
-                            onClick={() => {
-                              playTap(560);
-                              uploadInputRef.current?.click();
-                            }}
-                            className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--fg)] disabled:opacity-60"
-                            title="Tüm dosya türleri (XML, PHP, HTML, CSS, JS, PNG...) veya komple .zip tema arşivi yükle"
-                          >
-                            <Upload className="h-3.5 w-3.5 text-[var(--link)]" />
-                            <span>{uploadingFiles ? 'Yükleniyor...' : 'Dosya / ZIP'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={uploadingFiles}
-                            onClick={() => {
-                              playTap(560);
-                              folderInputRef.current?.click();
-                            }}
-                            className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-semibold text-[var(--fg)] disabled:opacity-60"
-                            title="Alt klasörleriyle birlikte komple klasör yükle"
-                          >
-                            <FolderArchive className="h-3.5 w-3.5 text-[var(--star)]" />
-                            <span>Klasör</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playTap(580);
-                              setShowNewFile(true);
-                            }}
-                            className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)]"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            <span>Yeni Dosya</span>
-                          </button>
-                        </div>
-                      )}
+                  <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_270px] gap-5 items-start">
+                    {/* Main Column: GitHub File Table + Inline README.md Card */}
+                    <div className="space-y-4 min-w-0">
+                      <FileTreeView
+                        repoName={selectedRepo.name}
+                        ownerName={selectedRepo.ownerName}
+                        ownerPhoto={selectedRepo.ownerPhoto}
+                        defaultBranch={selectedRepo.defaultBranch || 'main'}
+                        files={repoFiles}
+                        commits={selectedRepoCommits}
+                        canEdit={isSelectedRepoOwner}
+                        currentDir={repoDir}
+                        onChangeDir={setRepoDir}
+                        onOpenFile={(id) => setSelectedFileId(id)}
+                        onCreateFile={() => setShowNewFile(true)}
+                        onOpenUpload={(dir) => {
+                          setRepoDir(dir);
+                          setShowUploadView(true);
+                        }}
+                        onOpenCommits={() => setRepoTab('commits')}
+                        onDownloadZip={() => {
+                          downloadRepoAsZip(
+                            selectedRepo.name,
+                            selectedRepo.readme,
+                            repoFiles
+                          );
+                          notify(`${selectedRepo.name}.zip indirildi!`);
+                        }}
+                        onNotify={notify}
+                      />
+
+                      {/* GitHub Inline README.md Box right below the file list */}
+                      {!repoDir && (() => {
+                        const readmeFile = repoFiles.find(
+                          (f) => f.path.toLowerCase() === 'readme.md'
+                        );
+                        const readmeBody =
+                          readmeFile?.content || selectedRepo.readme || '';
+                        if (!readmeBody.trim() && !isSelectedRepoOwner) return null;
+                        return (
+                          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+                            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5 text-xs">
+                              <span className="flex items-center gap-2 font-semibold text-[var(--fg)] mono">
+                                <BookOpen className="h-3.5 w-3.5 text-[var(--muted)]" />
+                                <span>README.md</span>
+                              </span>
+                              {isSelectedRepoOwner && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playTap(540);
+                                    setRepoTab('readme');
+                                    setEditingReadme(true);
+                                  }}
+                                  className="text-[11px] font-semibold text-[var(--link)] hover:underline"
+                                >
+                                  Düzenle
+                                </button>
+                              )}
+                            </div>
+                            <div className="p-4 sm:p-6">
+                              {readmeBody.trim() ? (
+                                <MarkdownView content={readmeBody} />
+                              ) : (
+                                <p className="m-0 text-xs text-[var(--muted)]">
+                                  Henüz README.md yok. Projeni tanıtmak için sağ üstten düzenleyebilirsin.
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
-                    {uploadingFiles && uploadProgress && (
-                      <div className="flex items-center gap-2 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3.5 py-2 text-xs text-[var(--accent)] mono">
-                        <span className="h-2 w-2 rounded-full bg-[var(--accent)] animate-pulse shrink-0" />
-                        <span className="truncate">{uploadProgress}</span>
-                      </div>
-                    )}
-
-                    {repoFiles.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface)] p-8 text-center text-xs text-[var(--muted)] space-y-3">
-                        <p className="m-0">
-                          Bu repoda henüz dosya yok. Tek tek dosya, komple <strong>.zip tema paketi</strong> (MyBB / WordPress / Web) veya klasör yükleyebilirsin.
+                    {/* Right Sidebar: GitHub "About" + Topics + Stats + Languages */}
+                    <aside className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-4">
+                      <div className="space-y-2">
+                        <h3 className="m-0 text-xs font-bold uppercase tracking-wider text-[var(--fg)]">
+                          Hakkında
+                        </h3>
+                        <p className="m-0 text-xs leading-relaxed text-[var(--muted)]">
+                          {selectedRepo.description ||
+                            'Bu repo için henüz açıklama eklenmedi.'}
                         </p>
-                        {isSelectedRepoOwner && (
-                          <div className="flex flex-wrap justify-center gap-2">
-                            <button
-                              type="button"
-                              disabled={uploadingFiles}
-                              onClick={() => uploadInputRef.current?.click()}
-                              className="btn-spring inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)]"
-                            >
-                              <Upload className="h-3.5 w-3.5" />
-                              <span>Dosya / ZIP Yükle</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={uploadingFiles}
-                              onClick={() => folderInputRef.current?.click()}
-                              className="btn-spring inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 py-2 text-xs font-semibold text-[var(--fg)]"
-                            >
-                              <FolderArchive className="h-3.5 w-3.5 text-[var(--star)]" />
-                              <span>Klasör Yükle</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setShowNewFile(true)}
-                              className="btn-spring rounded-xl border border-[var(--border)] bg-[var(--bg)] px-4 py-2 text-xs font-semibold text-[var(--fg)]"
-                            >
-                              + Yeni Dosya
-                            </button>
-                          </div>
-                        )}
                       </div>
-                    ) : (
-                      <FileTreeView
-                        files={repoFiles}
-                        onOpenFile={(id) => setSelectedFileId(id)}
-                      />
-                    )}
+
+                      {selectedRepo.tags && selectedRepo.tags.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {selectedRepo.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-full bg-[var(--link)]/12 border border-[var(--link)]/30 px-2.5 py-0.5 text-[11px] font-medium text-[var(--link)]"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5 border-t border-[var(--border)] pt-3 text-xs text-[var(--muted)]">
+                        <div className="flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Star className="h-3.5 w-3.5 text-[var(--star)]" />
+                            <span>Yıldız</span>
+                          </span>
+                          <span className="mono font-semibold text-[var(--fg)]">
+                            {starCountByRepo.get(selectedRepo.id) || 0}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1.5">
+                            <GitCommitHorizontal className="h-3.5 w-3.5 text-[var(--accent)]" />
+                            <span>Commit</span>
+                          </span>
+                          <span className="mono font-semibold text-[var(--fg)]">
+                            {selectedRepoCommits.length}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Tag className="h-3.5 w-3.5 text-[var(--link)]" />
+                            <span>Sürüm</span>
+                          </span>
+                          <span className="mono font-semibold text-[var(--fg)]">
+                            {repoReleases.length}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="inline-flex items-center gap-1.5">
+                            {selectedRepo.isPublic ? (
+                              <Globe className="h-3.5 w-3.5 text-[var(--accent)]" />
+                            ) : (
+                              <Lock className="h-3.5 w-3.5 text-[var(--star)]" />
+                            )}
+                            <span>Görünürlük</span>
+                          </span>
+                          <span className="font-semibold text-[var(--fg)]">
+                            {selectedRepo.isPublic ? 'Herkese Açık' : 'Gizli'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {repoFiles.length > 0 && (
+                        <div className="border-t border-[var(--border)] pt-3 space-y-2">
+                          <div className="text-xs font-bold uppercase tracking-wider text-[var(--fg)]">
+                            Diller
+                          </div>
+                          <LanguageBar languages={repoFiles.map((f) => f.language)} />
+                        </div>
+                      )}
+                    </aside>
                   </div>
                 )}
               </div>
