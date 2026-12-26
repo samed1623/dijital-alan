@@ -461,6 +461,44 @@ export function CreateIssueModal({
           </button>
         </div>
 
+        {/* Authentic GitHub Issue Templates Quick-Fill */}
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span className="text-[var(--muted)]">Şablon:</span>
+          {[
+            {
+              tag: '🐛 Bug Report',
+              label: 'bug' as IssueLabel,
+              title: '[Bug] ',
+              body: '### Sorun Özeti\n\n### Tekrarlama Adımları\n1. \n2. \n\n### Beklenen Davranış\n'
+            },
+            {
+              tag: '✨ Feature Request',
+              label: 'ozellik' as IssueLabel,
+              title: '[Feature] ',
+              body: '### Önerilen Özellik\n\n### Neden Faydalı?\n\n### Kabul Kriterleri\n- [ ] '
+            },
+            {
+              tag: '📚 Docs / Soru',
+              label: 'soru' as IssueLabel,
+              title: '[Docs] ',
+              body: '### Soru veya Dokümantasyon Önerisi\n'
+            }
+          ].map((tpl) => (
+            <button
+              key={tpl.tag}
+              type="button"
+              onClick={() => {
+                setLabel(tpl.label);
+                setTitle(tpl.title);
+                setBody(tpl.body);
+              }}
+              className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 font-medium text-[var(--fg)] hover:border-[var(--link)] hover:text-[var(--link)]"
+            >
+              {tpl.tag}
+            </button>
+          ))}
+        </div>
+
         <div className="space-y-1">
           <label htmlFor="issue-title" className="block text-xs font-medium text-[var(--muted)]">
             Başlık

@@ -2,12 +2,16 @@ import { useMemo, useState } from 'react';
 import {
   Activity,
   BarChart3,
+  CheckCircle2,
   CircleCheck,
   CircleDot,
   FileCode2,
+  GitBranch,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
+  HeartHandshake,
+  Plus,
   Tag,
   Users
 } from 'lucide-react';
@@ -20,8 +24,17 @@ import {
   type Repo,
   type RepoFile
 } from '../types';
+import { formatRelativeTimeTr } from '../utils/syntax';
 import { LanguageBar } from './LanguageBar';
 import { playTap } from '../utils/sound';
+
+export type CommunityFileType =
+  | 'code_of_conduct'
+  | 'contributing'
+  | 'license'
+  | 'security'
+  | 'issue_template'
+  | 'pr_template';
 
 interface RepoInsightsViewProps {
   repo: Repo;
@@ -31,10 +44,12 @@ interface RepoInsightsViewProps {
   pullRequests: PullRequestItem[];
   releases: ReleaseItem[];
   starCount: number;
+  canEdit?: boolean;
   onOpenFile: (fileId: string) => void;
+  onCreateCommunityFile?: (type: CommunityFileType) => Promise<void>;
 }
 
-type InsightsTab = 'pulse' | 'contributors' | 'code';
+type InsightsTab = 'pulse' | 'contributors' | 'community' | 'network' | 'code';
 
 export function RepoInsightsView({
   repo,
@@ -44,9 +59,13 @@ export function RepoInsightsView({
   pullRequests,
   releases,
   starCount,
-  onOpenFile
+  canEdit = false,
+  onOpenFile,
+  onCreateCommunityFile
 }: RepoInsightsViewProps) {
   const [subTab, setSubTab] = useState<InsightsTab>('pulse');
+  const [creatingKey, setCreatingKey] = useState<CommunityFileType | null>(null);
+  const [selectedCommitSha, setSelectedCommitSha] = useState<string | null>(null);
 
   const stats = useMemo(() => {
     const mergedPrs = pullRequests.filter((p) => p.status === 'merged').length;
@@ -150,6 +169,8 @@ export function RepoInsightsView({
   const navItems: { id: InsightsTab; label: string; Icon: typeof Activity }[] = [
     { id: 'pulse', label: 'Pulse', Icon: Activity },
     { id: 'contributors', label: 'Contributors', Icon: Users },
+    { id: 'community', label: 'Community Standards', Icon: HeartHandshake },
+    { id: 'network', label: 'Network', Icon: GitBranch },
     { id: 'code', label: 'Code frequency', Icon: BarChart3 }
   ];
 
@@ -364,6 +385,335 @@ export function RepoInsightsView({
             )}
           </div>
         )}
+
+        {subTab === 'community' && (() => {
+          const findByLower = (candidates: string[]) =>
+            files.find((f) => candidates.includes(f.path.toLowerCase())) || null;
+
+          const checks: {
+            label: string;
+            desc: string;
+            passed: boolean;
+            file: RepoFile | null;
+            createType?: CommunityFileType;
+          }[] = [
+            {
+              label: 'Description',
+              desc: 'Projenin amacını özetleyen kısa açıklama',
+              passed: repo.description.trim().length > 0,
+              file: null
+            },
+            {
+              label: 'README',
+              desc: 'Kurulum ve kullanım rehberi (README.md)',
+              passed:
+                repo.readme.trim().length > 0 ||
+                Boolean(findByLower(['readme.md'])),
+              file: findByLower(['readme.md'])
+            },
+            {
+              label: 'Code of conduct',
+              desc: 'Topluluk davranış kuralları (CODE_OF_CONDUCT.md)',
+              passed: Boolean(findByLower(['code_of_conduct.md'])),
+              file: findByLower(['code_of_conduct.md']),
+              createType: 'code_of_conduct'
+            },
+            {
+              label: 'Contributing',
+              desc: 'Katkıda bulunma rehberi (CONTRIBUTING.md)',
+              passed: Boolean(findByLower(['contributing.md'])),
+              file: findByLower(['contributing.md']),
+              createType: 'contributing'
+            },
+            {
+              label: 'License',
+              desc: 'Açık kaynak lisans belgesi (LICENSE)',
+              passed: Boolean(
+                findByLower(['license', 'license.md', 'license.txt'])
+              ),
+              file: findByLower(['license', 'license.md', 'license.txt']),
+              createType: 'license'
+            },
+            {
+              label: 'Security policy',
+              desc: 'Güvenlik açığı bildirim politikası (SECURITY.md)',
+              passed: Boolean(findByLower(['security.md'])),
+              file: findByLower(['security.md']),
+              createType: 'security'
+            },
+            {
+              label: 'Issue templates',
+              desc: 'Hata ve öneri bildirim şablonu (.github/ISSUE_TEMPLATE.md)',
+              passed: Boolean(
+                findByLower(['.github/issue_template.md', 'issue_template.md'])
+              ),
+              file: findByLower(['.github/issue_template.md', 'issue_template.md']),
+              createType: 'issue_template'
+            },
+            {
+              label: 'Pull request template',
+              desc: 'PR kontrol listesi (.github/PULL_REQUEST_TEMPLATE.md)',
+              passed: Boolean(
+                findByLower([
+                  '.github/pull_request_template.md',
+                  'pull_request_template.md'
+                ])
+              ),
+              file: findByLower([
+                '.github/pull_request_template.md',
+                'pull_request_template.md'
+              ]),
+              createType: 'pr_template'
+            }
+          ];
+
+          const passedCount = checks.filter((c) => c.passed).length;
+          const pct = Math.round((passedCount / checks.length) * 100);
+
+          return (
+            <div className="space-y-4">
+              <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="m-0 text-sm font-semibold text-[var(--fg)]">
+                    Community Standards Checklist
+                  </h2>
+                  <span className="mono text-xs font-semibold text-[#3FB950]">
+                    {passedCount}/{checks.length} · %{pct}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-2)]">
+                  <div
+                    className="h-full rounded-full bg-[#3FB950] transition-all duration-300"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <p className="m-0 text-xs text-[var(--muted)]">
+                  Açık kaynak topluluğunun projene güvenle katkı yapabilmesi için önerilen standart dosyalar.
+                </p>
+              </div>
+
+              <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] divide-y divide-[var(--border)] overflow-hidden">
+                {checks.map((item) => (
+                  <div
+                    key={item.label}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      {item.passed ? (
+                        <CheckCircle2 className="h-4 w-4 text-[#3FB950] mt-0.5 shrink-0" />
+                      ) : (
+                        <CircleDot className="h-4 w-4 text-[var(--muted)] mt-0.5 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-sm font-semibold text-[var(--fg)]">
+                          {item.label}
+                        </div>
+                        <div className="text-[11px] text-[var(--muted)]">
+                          {item.desc}
+                        </div>
+                      </div>
+                    </div>
+
+                    {item.file ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenFile(item.file!.id)}
+                        className="gh-btn h-7 px-2.5 shrink-0"
+                      >
+                        Görüntüle
+                      </button>
+                    ) : !item.passed &&
+                      canEdit &&
+                      item.createType &&
+                      onCreateCommunityFile ? (
+                      <button
+                        type="button"
+                        disabled={creatingKey !== null}
+                        onClick={async () => {
+                          playTap(580);
+                          setCreatingKey(item.createType!);
+                          try {
+                            await onCreateCommunityFile(item.createType!);
+                          } finally {
+                            setCreatingKey(null);
+                          }
+                        }}
+                        className="gh-btn-green h-7 px-3 shrink-0 disabled:opacity-60"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>
+                          {creatingKey === item.createType ? 'Ekleniyor...' : 'Add'}
+                        </span>
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-[var(--muted)]">
+                        {item.passed ? 'Tamam' : 'Eksik'}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
+        {subTab === 'network' && (() => {
+          const ordered = [...commits].reverse().slice(-14);
+          const prBranches = Array.from(
+            new Set(pullRequests.map((p) => p.sourceBranch))
+          ).slice(0, 4);
+          const branchColors = ['#58A6FF', '#3FB950', '#A371F7', '#E3B341', '#F78166'];
+          const rowH = 38;
+          const colW = 46;
+          const svgWidth = Math.max(420, ordered.length * colW + 130);
+          const svgHeight = Math.max(120, (prBranches.length + 1) * rowH + 36);
+          const selectedEntry =
+            ordered.find((c) => c.sha === selectedCommitSha) ||
+            ordered[ordered.length - 1] ||
+            null;
+
+          return (
+            <div className="space-y-4">
+              <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5 text-xs">
+                  <span className="font-semibold text-[var(--fg)] flex items-center gap-1.5">
+                    <GitBranch className="h-3.5 w-3.5 text-[var(--muted)]" />
+                    <span>Network graph · {repo.defaultBranch || 'main'}</span>
+                  </span>
+                  <span className="text-[var(--muted)]">
+                    {ordered.length} son commit · {prBranches.length + 1} dal
+                  </span>
+                </div>
+
+                {ordered.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-[var(--muted)]">
+                    Ağ grafiği için henüz commit geçmişi yok.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto p-4 code-scroll bg-[#0d1117]">
+                    <svg
+                      width={svgWidth}
+                      height={svgHeight}
+                      className="block"
+                      role="img"
+                      aria-label="Commit ve dal ağ grafiği"
+                    >
+                      {/* Main branch baseline */}
+                      <text
+                        x="8"
+                        y="32"
+                        fill="#8b949e"
+                        fontSize="11"
+                        fontFamily="monospace"
+                      >
+                        {repo.defaultBranch || 'main'}
+                      </text>
+                      <line
+                        x1="100"
+                        y1="28"
+                        x2={100 + Math.max(0, ordered.length - 1) * colW}
+                        y2="28"
+                        stroke={branchColors[0]}
+                        strokeWidth="2.5"
+                      />
+
+                      {/* PR Branch rails */}
+                      {prBranches.map((br, bIdx) => {
+                        const y = 28 + (bIdx + 1) * rowH;
+                        const color = branchColors[(bIdx + 1) % branchColors.length];
+                        const startX = 100 + Math.min(bIdx, Math.max(0, ordered.length - 2)) * colW;
+                        const pr = pullRequests.find((p) => p.sourceBranch === br);
+                        const endX = Math.min(
+                          svgWidth - 30,
+                          startX + colW * 2
+                        );
+                        return (
+                          <g key={br}>
+                            <text
+                              x="8"
+                              y={y + 4}
+                              fill={color}
+                              fontSize="10"
+                              fontFamily="monospace"
+                            >
+                              {br.slice(0, 13)}
+                            </text>
+                            <path
+                              d={`M ${startX} 28 C ${startX + 16} 28, ${startX + 10} ${y}, ${startX + 26} ${y} L ${endX} ${y}`}
+                              fill="none"
+                              stroke={color}
+                              strokeWidth="2"
+                            />
+                            {pr?.status === 'merged' && (
+                              <path
+                                d={`M ${endX} ${y} C ${endX + 14} ${y}, ${endX + 10} 28, ${endX + 24} 28`}
+                                fill="none"
+                                stroke="#A371F7"
+                                strokeWidth="2"
+                                strokeDasharray="3 2"
+                              />
+                            )}
+                            <circle cx={endX} cy={y} r="5" fill={color} stroke="#0d1117" strokeWidth="2" />
+                          </g>
+                        );
+                      })}
+
+                      {/* Main commit nodes */}
+                      {ordered.map((c, idx) => {
+                        const cx = 100 + idx * colW;
+                        const isSelected = selectedEntry?.sha === c.sha;
+                        return (
+                          <g
+                            key={c.id}
+                            className="cursor-pointer"
+                            onClick={() => {
+                              playTap(520);
+                              setSelectedCommitSha(c.sha);
+                            }}
+                          >
+                            <circle
+                              cx={cx}
+                              cy="28"
+                              r={isSelected ? 7 : 5}
+                              fill={isSelected ? '#3FB950' : branchColors[0]}
+                              stroke="#0d1117"
+                              strokeWidth="2"
+                            />
+                            <title>{`${c.sha} — ${c.message} (${c.authorName})`}</title>
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  </div>
+                )}
+              </div>
+
+              {selectedEntry && (
+                <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-semibold text-[var(--fg)] truncate">
+                      {selectedEntry.message}
+                    </div>
+                    <div className="text-[11px] text-[var(--muted)]">
+                      <strong className="text-[var(--fg)]/85">
+                        {selectedEntry.authorName}
+                      </strong>{' '}
+                      · {formatRelativeTimeTr(selectedEntry.createdAt)} ·{' '}
+                      <span className="mono">{selectedEntry.filePath}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 mono text-[11px] shrink-0">
+                    <span className="text-[#3FB950]">+{selectedEntry.additions}</span>
+                    <span className="text-[#F85149]">-{selectedEntry.deletions}</span>
+                    <span className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--link)]">
+                      {selectedEntry.sha}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {subTab === 'code' && (
           <div className="space-y-4">

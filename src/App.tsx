@@ -44,12 +44,14 @@ import {
   Menu,
   MessageSquare,
   MessagesSquare,
+  Milestone,
   Minimize2,
   Moon,
   Palette,
   Pin,
   PlayCircle,
   Plus,
+  Quote,
   Rocket,
   Scale,
   Search,
@@ -63,6 +65,7 @@ import {
   Terminal,
   Trash2,
   UserRound,
+  Users,
   Volume2,
   VolumeX,
   Wrench,
@@ -139,7 +142,10 @@ import { GitHubUploadView } from './components/GitHubUploadView';
 import { CodeShotModal, type CodeShotPayload } from './components/CodeShotModal';
 import { ActivityFeed } from './components/ActivityFeed';
 import { ReadmeEditor } from './components/ReadmeEditor';
-import { RepoInsightsView } from './components/RepoInsightsView';
+import {
+  RepoInsightsView,
+  type CommunityFileType
+} from './components/RepoInsightsView';
 import { RepoSettingsView } from './components/RepoSettingsView';
 import { RepoActionsView } from './components/RepoActionsView';
 import { RepoProjectsView } from './components/RepoProjectsView';
@@ -151,6 +157,15 @@ import { ExploreView } from './components/ExploreView';
 import { GitHubPagesModal } from './components/GitHubPagesModal';
 import { RepoCompareView } from './components/RepoCompareView';
 import { MarkdownCommentComposer } from './components/MarkdownCommentComposer';
+import {
+  IssueLabelsView,
+  IssueMilestonesView
+} from './components/IssueLabelsMilestones';
+import {
+  CiteAndBadgesModal,
+  DeveloperCardModal,
+  OrganizationsSection
+} from './components/GitHubCommunityExtras';
 import {
   EmojiReactionBar,
   NotificationsBell,
@@ -454,6 +469,22 @@ export default function App() {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showDevIde, setShowDevIde] = useState(false);
   const [showPagesModal, setShowPagesModal] = useState(false);
+  const [showCiteModal, setShowCiteModal] = useState(false);
+  const [inspectDevHandle, setInspectDevHandle] = useState<string | null>(null);
+  const [issueSubView, setIssueSubView] = useState<'list' | 'labels' | 'milestones'>('list');
+  const [issueLabelFilter, setIssueLabelFilter] = useState<IssueLabel | null>(null);
+  const [followingHandles, setFollowingHandles] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('samedhub-following');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
   const gChordTimerRef = useRef<number | null>(null);
   const gChordArmedRef = useRef(false);
 
@@ -2381,6 +2412,69 @@ export default function App() {
     }
   };
 
+  const handleToggleFollow = (handle: string) => {
+    const clean = handle.trim();
+    if (!clean) return;
+    setFollowingHandles((prev) => {
+      const exists = prev.some((x) => x.toLowerCase() === clean.toLowerCase());
+      const next = exists
+        ? prev.filter((x) => x.toLowerCase() !== clean.toLowerCase())
+        : [...prev, clean];
+      try {
+        localStorage.setItem('samedhub-following', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      notify(exists ? `${clean} takibi bırakıldı` : `${clean} takip ediliyor`);
+      return next;
+    });
+  };
+
+  const handleCreateCommunityFile = async (type: CommunityFileType) => {
+    if (!selectedRepo) return;
+    if (type === 'license') {
+      await handleQuickCreateTemplateFile('license');
+      return;
+    }
+    const templates: Record<
+      Exclude<CommunityFileType, 'license'>,
+      { path: string; commitMessage: string; content: string }
+    > = {
+      code_of_conduct: {
+        path: 'CODE_OF_CONDUCT.md',
+        commitMessage: 'Create CODE_OF_CONDUCT.md',
+        content: `# Contributor Covenant Code of Conduct\n\n## Taahhüdümüz\n\n${selectedRepo.name} topluluğunda herkes için saygılı, kapsayıcı ve yapıcı bir açık kaynak ortamı sağlamayı taahhüt ediyoruz.\n\n## Standartlarımız\n\n- Yapıcı geri bildirim vermek ve nezaketle kabul etmek\n- Topluluk için en iyisine odaklanmak\n- Diğer katkıcılara empati göstermek\n`
+      },
+      contributing: {
+        path: 'CONTRIBUTING.md',
+        commitMessage: 'Create CONTRIBUTING.md',
+        content: `# ${selectedRepo.name} Katkı Rehberi\n\nAçık kaynak katkın için teşekkürler!\n\n## Nasıl Katkı Sağlarsın?\n\n1. Repoyu **Fork** et veya bir Issue aç.\n2. Değişikliklerini temiz bir dal (branch) üzerinde yap.\n3. Kısa ve açıklayıcı bir **Pull Request** gönder.\n`
+      },
+      security: {
+        path: 'SECURITY.md',
+        commitMessage: 'Create SECURITY.md',
+        content: `# Security Policy\n\n## Güvenlik Açığı Bildirimi\n\n${selectedRepo.name} projesinde bir güvenlik açığı fark edersen lütfen repo sahibine sorumlu şekilde bildir.\n`
+      },
+      issue_template: {
+        path: '.github/ISSUE_TEMPLATE.md',
+        commitMessage: 'Create .github/ISSUE_TEMPLATE.md',
+        content: `### Sorun / Öneri Özeti\n\nKısa ve net bir açıklama yazın.\n\n### Tekrarlama Adımları\n1. \n2. \n\n### Beklenen Sonuç\n`
+      },
+      pr_template: {
+        path: '.github/PULL_REQUEST_TEMPLATE.md',
+        commitMessage: 'Create .github/PULL_REQUEST_TEMPLATE.md',
+        content: `## Değişiklik Özeti\n\n- \n\n## Kontrol Listesi\n- [ ] Değişiklikler test edildi\n- [ ] Gerekli dokümantasyon güncellendi\n`
+      }
+    };
+    const tpl = templates[type];
+    await handleCreateFile({
+      path: tpl.path,
+      language: 'Markdown',
+      commitMessage: tpl.commitMessage,
+      content: tpl.content
+    });
+  };
+
   // Restore ?repo=<id|name>&file=<path>#L10-L20 permalink deep links
   useEffect(() => {
     if (deepLinkAppliedRef.current || !reposLoaded || allRepos.length === 0) return;
@@ -3199,6 +3293,11 @@ export default function App() {
               </button>
 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <Users className="h-3.5 w-3.5" />
+                  <strong className="text-[var(--fg)]">{followingHandles.length}</strong> following
+                </span>
+                <span>·</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -3222,11 +3321,6 @@ export default function App() {
                   <Star className="h-3.5 w-3.5" />
                   <strong className="text-[var(--fg)]">{userStarredRepoIds.size}</strong> stars
                 </button>
-                <span>·</span>
-                <span className="inline-flex items-center gap-1">
-                  <GitCommitHorizontal className="h-3.5 w-3.5" />
-                  <strong className="text-[var(--fg)]">{allCommits.length}</strong> commits
-                </span>
               </div>
 
               {activeProfile && (
@@ -3283,6 +3377,8 @@ export default function App() {
                 snippetCount={allSnippets.length}
                 languageCount={new Set(allRepos.map((r) => r.language)).size}
               />
+
+              <OrganizationsSection onNotify={notify} />
             </aside>
 
             {/* Right Column: Overview OR Repositories / Stars */}
@@ -3716,12 +3812,11 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    playTap(440);
-                    setSelectedRepoId(null);
-                    setSelectedFileId(null);
-                    setShowUploadView(false);
+                    playTap(520);
+                    setInspectDevHandle(selectedRepo.ownerName);
                   }}
                   className="text-base sm:text-lg font-normal text-[var(--link)] hover:underline truncate"
+                  title={`${selectedRepo.ownerName} geliştirici profilini gör`}
                 >
                   {selectedRepo.ownerName}
                 </button>
@@ -4121,6 +4216,19 @@ export default function App() {
                         >
                           <span className="truncate">github-pages · Visit site</span>
                           <ExternalLink className="h-3 w-3 text-[var(--muted)] shrink-0" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playTap(560);
+                            setShowCiteModal(true);
+                          }}
+                          className="gh-btn w-full h-7 justify-between px-2.5 text-[11px]"
+                        >
+                          <span className="inline-flex items-center gap-1.5 truncate">
+                            <Quote className="h-3 w-3 text-[var(--muted)]" />
+                            <span>Cite &amp; README Badges</span>
+                          </span>
                         </button>
                       </div>
 
@@ -4542,9 +4650,71 @@ export default function App() {
             {repoTab === 'issues' && (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="mono rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs text-[var(--muted)]">
-                    is:issue is:{issueFilter}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="mono rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs text-[var(--muted)]">
+                      is:issue is:{issueFilter}
+                      {issueLabelFilter ? ` label:${issueLabelFilter}` : ''}
+                    </span>
+
+                    {issueLabelFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setIssueLabelFilter(null)}
+                        className="gh-btn h-7 px-2 text-[11px]"
+                      >
+                        <X className="h-3 w-3" />
+                        <span>Filtreyi temizle</span>
+                      </button>
+                    )}
+
+                    {/* Authentic GitHub Segmented Labels | Milestones Buttons */}
+                    <div className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--gh-btn-bg)] divide-x divide-[var(--border)] overflow-hidden text-xs font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTap(520);
+                          setIssueSubView('list');
+                        }}
+                        className="inline-flex h-8 items-center gap-1.5 px-2.5 hover:bg-[var(--gh-btn-hover)]"
+                        style={{
+                          color: issueSubView === 'list' ? 'var(--fg)' : 'var(--muted)'
+                        }}
+                      >
+                        <CircleDot className="h-3.5 w-3.5" />
+                        <span>Issues</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTap(520);
+                          setIssueSubView('labels');
+                        }}
+                        className="inline-flex h-8 items-center gap-1.5 px-2.5 hover:bg-[var(--gh-btn-hover)]"
+                        style={{
+                          color: issueSubView === 'labels' ? 'var(--fg)' : 'var(--muted)'
+                        }}
+                      >
+                        <Tag className="h-3.5 w-3.5" />
+                        <span>Labels</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTap(520);
+                          setIssueSubView('milestones');
+                        }}
+                        className="inline-flex h-8 items-center gap-1.5 px-2.5 hover:bg-[var(--gh-btn-hover)]"
+                        style={{
+                          color:
+                            issueSubView === 'milestones' ? 'var(--fg)' : 'var(--muted)'
+                        }}
+                      >
+                        <Milestone className="h-3.5 w-3.5" />
+                        <span>Milestones</span>
+                      </button>
+                    </div>
+                  </div>
+
                   <button
                     type="button"
                     onClick={async () => {
@@ -4559,6 +4729,21 @@ export default function App() {
                   </button>
                 </div>
 
+                {issueSubView === 'labels' ? (
+                  <IssueLabelsView
+                    issues={repoIssues}
+                    onFilterByLabel={(lbl) => {
+                      setIssueLabelFilter(lbl);
+                      setIssueSubView('list');
+                    }}
+                  />
+                ) : issueSubView === 'milestones' ? (
+                  <IssueMilestonesView
+                    repoId={selectedRepo.id}
+                    canEdit={isSelectedRepoOwner}
+                    onNotify={notify}
+                  />
+                ) : (
                 <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] overflow-hidden">
                   <div className="flex flex-wrap items-center gap-4 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5 text-xs">
                     <button
@@ -4589,7 +4774,11 @@ export default function App() {
                     </button>
                   </div>
 
-                  {repoIssues.filter((i) => i.status === issueFilter).length === 0 ? (
+                  {repoIssues.filter(
+                    (i) =>
+                      i.status === issueFilter &&
+                      (!issueLabelFilter || i.label === issueLabelFilter)
+                  ).length === 0 ? (
                     <div className="p-10 text-center text-xs text-[var(--muted)] space-y-2">
                       <CircleDot className="mx-auto h-7 w-7 opacity-60" />
                       <p className="m-0 text-sm font-semibold text-[var(--fg)]">
@@ -4601,7 +4790,11 @@ export default function App() {
                   ) : (
                     <div className="divide-y divide-[var(--border)]">
                       {repoIssues
-                        .filter((i) => i.status === issueFilter)
+                        .filter(
+                          (i) =>
+                            i.status === issueFilter &&
+                            (!issueLabelFilter || i.label === issueLabelFilter)
+                        )
                         .map((issue) => {
                           const labelMeta =
                             ISSUE_LABEL_META[issue.label] ||
@@ -4747,6 +4940,7 @@ export default function App() {
                     </div>
                   )}
                 </div>
+                )}
               </div>
             )}
 
@@ -4990,6 +5184,15 @@ export default function App() {
               onNotify={notify}
             />
 
+            <CiteAndBadgesModal
+              open={showCiteModal}
+              repo={selectedRepo}
+              starCount={starCountByRepo.get(selectedRepo.id) || 0}
+              commitCount={selectedRepoCommits.length}
+              onClose={() => setShowCiteModal(false)}
+              onNotify={notify}
+            />
+
             {repoTab === 'insights' && (
               <RepoInsightsView
                 repo={selectedRepo}
@@ -4999,11 +5202,13 @@ export default function App() {
                 pullRequests={repoPullRequests}
                 releases={repoReleases}
                 starCount={starCountByRepo.get(selectedRepo.id) || 0}
+                canEdit={isSelectedRepoOwner}
                 onOpenFile={(fileId) => {
                   setRepoTab('code');
                   setSelectedFileId(fileId);
                   setSelectedLineRange(null);
                 }}
+                onCreateCommunityFile={handleCreateCommunityFile}
               />
             )}
 
@@ -5428,6 +5633,25 @@ export default function App() {
       <ShortcutsHelpModal
         open={showShortcuts}
         onClose={() => setShowShortcuts(false)}
+      />
+      <DeveloperCardModal
+        handle={inspectDevHandle}
+        repos={allRepos}
+        starCountByRepo={starCountByRepo}
+        isFollowing={Boolean(
+          inspectDevHandle &&
+            followingHandles.some(
+              (h) => h.toLowerCase() === inspectDevHandle.toLowerCase()
+            )
+        )}
+        onToggleFollow={handleToggleFollow}
+        onOpenRepo={(id) => {
+          setSection('repos');
+          setSelectedRepoId(id);
+          setRepoTab('code');
+          setSelectedFileId(null);
+        }}
+        onClose={() => setInspectDevHandle(null)}
       />
 
       {toast && (
