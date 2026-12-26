@@ -30,6 +30,7 @@ import {
   FolderGit2,
   GitBranch,
   GitCommitHorizontal,
+  GitCompareArrows,
   GitFork,
   GitMerge,
   GitPullRequest,
@@ -49,8 +50,9 @@ import {
   Pin,
   PlayCircle,
   Plus,
+  Rocket,
+  Scale,
   Search,
-  Send,
   Settings,
   Shield,
   Smartphone,
@@ -146,12 +148,16 @@ import { RepoSecurityView } from './components/RepoSecurityView';
 import { RepoDiscussionsView } from './components/RepoDiscussionsView';
 import { GitHubDevIde } from './components/GitHubDevIde';
 import { ExploreView } from './components/ExploreView';
+import { GitHubPagesModal } from './components/GitHubPagesModal';
+import { RepoCompareView } from './components/RepoCompareView';
+import { MarkdownCommentComposer } from './components/MarkdownCommentComposer';
 import {
   EmojiReactionBar,
   NotificationsBell,
   ProfileAchievements,
   ProfileStatusBadge,
   ShortcutsHelpModal,
+  StarListsPanel,
   type NotificationItem
 } from './components/GitHubExtras';
 import {
@@ -186,6 +192,7 @@ type RepoTab =
   | 'wiki'
   | 'security'
   | 'commits'
+  | 'compare'
   | 'releases'
   | 'insights'
   | 'settings'
@@ -446,6 +453,7 @@ export default function App() {
   // Global Cmd/Ctrl+K, GitHub '/', '?', '.', and 'g + key' navigation shortcuts
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showDevIde, setShowDevIde] = useState(false);
+  const [showPagesModal, setShowPagesModal] = useState(false);
   const gChordTimerRef = useRef<number | null>(null);
   const gChordArmedRef = useRef(false);
 
@@ -2892,6 +2900,7 @@ export default function App() {
                   ['wiki', 'Wiki', BookOpen, repoFiles.filter((f) => /^wiki\/.+\.md$/i.test(f.path)).length || null],
                   ['security', 'Security', Shield, null],
                   ['commits', 'Commits', GitCommitHorizontal, selectedRepoCommits.length],
+                  ['compare', 'Compare', GitCompareArrows, null],
                   ['releases', 'Releases', Tag, repoReleases.length],
                   ['insights', 'Insights', BarChart3, null],
                   ...(isSelectedRepoOwner
@@ -3540,6 +3549,23 @@ export default function App() {
                     </button>
                   </div>
 
+                  {profileTab === 'stars' && (
+                    <StarListsPanel
+                      starredRepos={allRepos
+                        .filter((r) => userStarredRepoIds.has(r.id))
+                        .map((r) => ({
+                          id: r.id,
+                          name: r.name,
+                          ownerName: r.ownerName
+                        }))}
+                      onOpenRepo={(id) => {
+                        setSelectedRepoId(id);
+                        setRepoTab('code');
+                        setSelectedFileId(null);
+                      }}
+                    />
+                  )}
+
                   {/* Authentic GitHub Hairline-Divided Repository List */}
                   {!reposLoaded ? (
                     <div className="space-y-3">
@@ -4031,7 +4057,129 @@ export default function App() {
                             {selectedRepo.isPublic ? 'Herkese Açık' : 'Gizli'}
                           </span>
                         </div>
+
+                        {(() => {
+                          const licenseFile = repoFiles.find((f) =>
+                            f.path.toLowerCase().startsWith('license')
+                          );
+                          if (!licenseFile) return null;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedFileId(licenseFile.id)}
+                              className="w-full flex items-center justify-between text-left hover:text-[var(--link)]"
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                <Scale className="h-3.5 w-3.5 text-[var(--muted)]" />
+                                <span>Lisans</span>
+                              </span>
+                              <span className="font-semibold text-[var(--fg)]">
+                                MIT License
+                              </span>
+                            </button>
+                          );
+                        })()}
+
+                        {repoFiles.some(
+                          (f) => f.path.toLowerCase() === 'security.md'
+                        ) && (
+                          <button
+                            type="button"
+                            onClick={() => setRepoTab('security')}
+                            className="w-full flex items-center justify-between text-left hover:text-[var(--link)]"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Shield className="h-3.5 w-3.5 text-[#3FB950]" />
+                              <span>Security policy</span>
+                            </span>
+                            <span className="text-[11px] text-[var(--link)]">
+                              SECURITY.md
+                            </span>
+                          </button>
+                        )}
                       </div>
+
+                      {/* Authentic GitHub Deployments / SamedHub Pages Section */}
+                      <div className="border-t border-[var(--border)] pt-3 space-y-2">
+                        <div className="flex items-center justify-between text-xs font-semibold text-[var(--fg)]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Rocket className="h-3.5 w-3.5 text-[#3FB950]" />
+                            <span>Deployments (Pages)</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[10px] text-[#3FB950]">
+                            <span className="h-2 w-2 rounded-full bg-[#3FB950]" />
+                            Active
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playTap(600);
+                            setShowPagesModal(true);
+                          }}
+                          className="gh-btn w-full h-7 justify-between px-2.5 text-[11px]"
+                        >
+                          <span className="truncate">github-pages · Visit site</span>
+                          <ExternalLink className="h-3 w-3 text-[var(--muted)] shrink-0" />
+                        </button>
+                      </div>
+
+                      {/* Latest Release Quick Link */}
+                      {repoReleases.length > 0 && (
+                        <div className="border-t border-[var(--border)] pt-3 space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setRepoTab('releases')}
+                            className="text-xs font-semibold text-[var(--fg)] hover:text-[var(--link)] flex items-center gap-1.5"
+                          >
+                            <span>Releases</span>
+                            <span className="gh-counter">{repoReleases.length}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRepoTab('releases')}
+                            className="w-full flex items-center gap-2 text-left text-xs text-[var(--fg)] hover:text-[var(--link)]"
+                          >
+                            <Tag className="h-3.5 w-3.5 text-[#3FB950] shrink-0" />
+                            <span className="mono font-semibold truncate">
+                              {repoReleases[0].tagName}
+                            </span>
+                            <span className="rounded-full border border-[#3FB950]/50 px-1.5 py-0.2 text-[10px] text-[#3FB950]">
+                              Latest
+                            </span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Contributors Avatars Stack */}
+                      {selectedRepoCommits.length > 0 && (() => {
+                        const authors = Array.from(
+                          new Set(selectedRepoCommits.map((c) => c.authorName))
+                        );
+                        return (
+                          <div className="border-t border-[var(--border)] pt-3 space-y-2">
+                            <button
+                              type="button"
+                              onClick={() => setRepoTab('insights')}
+                              className="text-xs font-semibold text-[var(--fg)] hover:text-[var(--link)] flex items-center gap-1.5"
+                            >
+                              <span>Contributors</span>
+                              <span className="gh-counter">{authors.length}</span>
+                            </button>
+                            <div className="flex flex-wrap gap-1.5">
+                              {authors.slice(0, 8).map((name) => (
+                                <span
+                                  key={name}
+                                  title={name}
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-2)] text-[11px] font-bold text-[var(--fg)]"
+                                >
+                                  {name.charAt(0).toUpperCase()}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {repoFiles.length > 0 && (
                         <div className="border-t border-[var(--border)] pt-3 space-y-2">
@@ -4582,31 +4730,15 @@ export default function App() {
                                     </div>
                                   )}
 
-                                  <form
-                                    onSubmit={(e) => {
-                                      e.preventDefault();
-                                      handleAddIssueComment(issue);
+                                  <MarkdownCommentComposer
+                                    value={commentDraft}
+                                    onChange={setCommentDraft}
+                                    onSubmit={() => {
+                                      void handleAddIssueComment(issue);
                                     }}
-                                    className="flex items-center gap-2 pt-1"
-                                  >
-                                    <input
-                                      type="text"
-                                      maxLength={2000}
-                                      value={commentDraft}
-                                      onChange={(e) =>
-                                        setCommentDraft(e.target.value)
-                                      }
-                                      placeholder="Leave a comment..."
-                                      className="flex-1 min-w-0 h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--fg)] outline-none focus:border-[var(--link)]"
-                                    />
-                                    <button
-                                      type="submit"
-                                      className="gh-btn-green h-8 px-3 shrink-0"
-                                    >
-                                      <Send className="h-3 w-3" />
-                                      <span>Comment</span>
-                                    </button>
-                                  </form>
+                                    placeholder="Leave a comment (Markdown desteklenir)..."
+                                    submitLabel="Comment"
+                                  />
                                 </div>
                               )}
                             </div>
@@ -4837,6 +4969,8 @@ export default function App() {
               />
             )}
 
+            {repoTab === 'compare' && <RepoCompareView files={repoFiles} />}
+
             <GitHubDevIde
               open={showDevIde}
               repo={selectedRepo}
@@ -4845,6 +4979,14 @@ export default function App() {
               initialFileId={selectedFileId}
               onClose={() => setShowDevIde(false)}
               onSaveFile={handleSaveFileEdit}
+              onNotify={notify}
+            />
+
+            <GitHubPagesModal
+              open={showPagesModal}
+              repo={selectedRepo}
+              files={repoFiles}
+              onClose={() => setShowPagesModal(false)}
               onNotify={notify}
             />
 
@@ -4874,6 +5016,13 @@ export default function App() {
                       .find((p) => p.uid === user.uid)
                       ?.pinnedRepoIds.includes(selectedRepo.id)
                 )}
+                htmlFileCount={
+                  repoFiles.filter(
+                    (f) =>
+                      !f.content.startsWith('data:') && /\.(html?|htm)$/i.test(f.path)
+                  ).length
+                }
+                onOpenPages={() => setShowPagesModal(true)}
                 onUpdateRepo={handleUpdateRepoSettings}
                 onTogglePin={() => handleTogglePinRepo(selectedRepo)}
                 onDeleteRepo={() => handleDeleteRepo(selectedRepo)}
@@ -5191,10 +5340,21 @@ export default function App() {
         repos={allRepos}
         snippets={allSnippets}
         resources={allResources}
+        activeRepoFiles={selectedRepo ? repoFiles : []}
+        starredRepoIds={userStarredRepoIds}
         onSelectRepo={(id) => {
           setSection('repos');
           setSelectedRepoId(id);
           setRepoTab('code');
+        }}
+        onSelectActiveFile={(fileId, lineNo) => {
+          setRepoTab('code');
+          setSelectedFileId(fileId);
+          setSelectedLineRange(lineNo ? { start: lineNo, end: lineNo } : null);
+        }}
+        onJumpExplore={() => {
+          setSection('explore');
+          setSelectedRepoId(null);
         }}
         onJumpSnippets={() => {
           setSection('snippets');

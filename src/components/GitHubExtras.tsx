@@ -510,3 +510,188 @@ export function ProfileStatusBadge() {
     </div>
   );
 }
+
+/* ---------------- 6. Authentic GitHub Star Lists ---------------- */
+
+interface StarListEntry {
+  id: string;
+  name: string;
+  repoIds: string[];
+}
+
+export function StarListsPanel({
+  starredRepos,
+  onOpenRepo
+}: {
+  starredRepos: { id: string; name: string; ownerName: string }[];
+  onOpenRepo: (id: string) => void;
+}) {
+  const [lists, setLists] = useState<StarListEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem('samedhub-star-lists');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [
+      { id: 'fav', name: '⭐ Favoriler', repoIds: [] },
+      { id: 'themes', name: '🎨 Temalar & UI', repoIds: [] }
+    ];
+  });
+  const [creating, setCreating] = useState(false);
+  const [listName, setListName] = useState('');
+  const [activeListId, setActiveListId] = useState<string | null>(null);
+
+  const persist = (next: StarListEntry[]) => {
+    setLists(next);
+    try {
+      localStorage.setItem('samedhub-star-lists', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCreate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = listName.trim().slice(0, 40);
+    if (!clean) return;
+    playTap(580);
+    persist([...lists, { id: `sl-${Date.now()}`, name: clean, repoIds: [] }]);
+    setListName('');
+    setCreating(false);
+  };
+
+  const toggleRepoInList = (listId: string, repoId: string) => {
+    playTap(540);
+    persist(
+      lists.map((l) => {
+        if (l.id !== listId) return l;
+        const has = l.repoIds.includes(repoId);
+        return {
+          ...l,
+          repoIds: has
+            ? l.repoIds.filter((x) => x !== repoId)
+            : [...l.repoIds, repoId]
+        };
+      })
+    );
+  };
+
+  const activeList = lists.find((l) => l.id === activeListId) || null;
+
+  return (
+    <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] overflow-hidden space-y-0">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2">
+        <span className="text-xs font-semibold text-[var(--fg)]">
+          Lists ({lists.length})
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            playTap(520);
+            setCreating((p) => !p);
+          }}
+          className="gh-btn-green h-6 px-2 text-[11px]"
+        >
+          Create list
+        </button>
+      </div>
+
+      {creating && (
+        <form
+          onSubmit={handleCreate}
+          className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--bg)] p-2.5"
+        >
+          <input
+            type="text"
+            autoFocus
+            maxLength={40}
+            value={listName}
+            onChange={(e) => setListName(e.target.value)}
+            placeholder="Liste adı (ör: Python Araçları)..."
+            className="h-7 flex-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--fg)] outline-none focus:border-[var(--link)]"
+          />
+          <button type="submit" className="gh-btn-green h-7 px-2.5 text-[11px]">
+            Oluştur
+          </button>
+        </form>
+      )}
+
+      <div className="divide-y divide-[var(--border)]">
+        {lists.map((list) => {
+          const isOpen = activeListId === list.id;
+          return (
+            <div key={list.id} className="p-3 bg-[var(--bg)]">
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(500);
+                  setActiveListId(isOpen ? null : list.id);
+                }}
+                className="w-full flex items-center justify-between gap-2 text-left text-xs"
+              >
+                <span className="font-semibold text-[var(--fg)] hover:text-[var(--link)]">
+                  {list.name}
+                </span>
+                <span className="text-[11px] text-[var(--muted)]">
+                  {list.repoIds.length} repository
+                </span>
+              </button>
+
+              {isOpen && (
+                <div className="mt-2.5 pt-2.5 border-t border-[var(--border)]/70 space-y-2 text-xs">
+                  {starredRepos.length === 0 ? (
+                    <p className="m-0 text-[11px] text-[var(--muted)]">
+                      Önce birkaç repoyu yıldızla, sonra bu listeye ekleyebilirsin.
+                    </p>
+                  ) : (
+                    <div className="space-y-1">
+                      {starredRepos.map((sr) => {
+                        const checked = list.repoIds.includes(sr.id);
+                        return (
+                          <div
+                            key={`${list.id}-${sr.id}`}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <label className="flex items-center gap-2 cursor-pointer min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleRepoInList(list.id, sr.id)}
+                                className="accent-[#3FB950]"
+                              />
+                              <span className="mono text-[11px] text-[var(--fg)] truncate">
+                                {sr.ownerName}/{sr.name}
+                              </span>
+                            </label>
+                            {checked && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenRepo(sr.id)}
+                                className="text-[10px] text-[var(--link)] hover:underline shrink-0"
+                              >
+                                Aç
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {activeList && activeList.repoIds.length > 0 && (
+        <div className="border-t border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-1.5 text-[10px] text-[var(--muted)]">
+          {activeList.name} içinde {activeList.repoIds.length} repo kayıtlı
+        </div>
+      )}
+    </div>
+  );
+}

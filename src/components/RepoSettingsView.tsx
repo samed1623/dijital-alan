@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ExternalLink,
   GitBranch,
+  Globe,
   Pin,
   Plus,
   Save,
@@ -16,6 +18,8 @@ import { playTap } from '../utils/sound';
 interface RepoSettingsViewProps {
   repo: Repo;
   isPinned: boolean;
+  htmlFileCount?: number;
+  onOpenPages?: () => void;
   onUpdateRepo: (patch: {
     name: string;
     description: string;
@@ -30,6 +34,8 @@ interface RepoSettingsViewProps {
 export function RepoSettingsView({
   repo,
   isPinned,
+  htmlFileCount = 0,
+  onOpenPages,
   onUpdateRepo,
   onTogglePin,
   onDeleteRepo
@@ -300,6 +306,43 @@ export function RepoSettingsView({
           </div>
         </div>
       </form>
+
+      {/* Authentic GitHub Pages Settings Card */}
+      {onOpenPages && (
+        <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] overflow-hidden">
+          <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5 text-sm font-semibold text-[var(--fg)]">
+            <Globe className="h-4 w-4 text-[#3FB950]" />
+            <span>SamedHub Pages</span>
+          </div>
+          <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1 min-w-0 flex-1">
+              <div className="text-xs sm:text-sm font-semibold text-[var(--fg)]">
+                Your site is ready to preview
+              </div>
+              <p className="m-0 text-xs text-[var(--muted)]">
+                <span className="mono text-[var(--link)]">
+                  https://{repo.ownerName.toLowerCase()}.samedhub.io/{repo.name}/
+                </span>{' '}
+                ·{' '}
+                {htmlFileCount > 0
+                  ? `${htmlFileCount} HTML sayfası + CSS/JS/görseller otomatik paketlenir`
+                  : 'HTML yok — README.md sayfası önizlenir'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                playTap(600);
+                onOpenPages();
+              }}
+              className="gh-btn-green h-8 px-3.5 shrink-0"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>Visit site</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Authentic GitHub Danger Zone */}
       <div className="rounded-md border border-[#F85149]/60 bg-[var(--bg)] overflow-hidden">
