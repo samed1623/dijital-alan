@@ -363,15 +363,18 @@ export function ShortcutsHelpModal({
       ]
     },
     {
-      title: 'Repository İçi Gezinme (GitHub g + tuş)',
+      title: 'Repository İçi Gezinme (GitHub g + tuş & . IDE)',
       items: [
+        { keys: ['.'], desc: 'SamedHub.dev tam ekran Web IDE aç (github.dev)' },
         { keys: ['t'], desc: 'Go to file — repo içi dosya bulucuyu aç' },
         { keys: ['g', 'c'], desc: 'Code sekmesine git' },
         { keys: ['g', 'i'], desc: 'Issues sekmesine git' },
         { keys: ['g', 'p'], desc: 'Pull requests sekmesine git' },
+        { keys: ['g', 'd'], desc: 'Discussions sekmesine git' },
         { keys: ['g', 'a'], desc: 'Actions sekmesine git' },
         { keys: ['g', 'b'], desc: 'Projects (Kanban) sekmesine git' },
         { keys: ['g', 'w'], desc: 'Wiki sekmesine git' },
+        { keys: ['g', 'e'], desc: 'Security sekmesine git' },
         { keys: ['g', 's'], desc: 'Settings (sahip isen) sekmesine git' }
       ]
     }
@@ -433,6 +436,77 @@ export function ShortcutsHelpModal({
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+/* ---------------- 5. Authentic GitHub Profile Status Emoji Pill ---------------- */
+
+const STATUS_PRESETS = [
+  { emoji: '🎯', text: 'Odaklanıyor' },
+  { emoji: '🚀', text: 'Yayınlıyor' },
+  { emoji: '☕', text: 'Kod yazıyor' },
+  { emoji: '🛠️', text: 'MyBB tema geliştiriyor' },
+  { emoji: '🏝️', text: 'Tatilde' }
+] as const;
+
+export function ProfileStatusBadge() {
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<{ emoji: string; text: string }>(() => {
+    try {
+      const raw = localStorage.getItem('samedhub-profile-status');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.emoji && parsed?.text) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return { emoji: '🚀', text: 'Kod yazıyor' };
+  });
+
+  const choose = (next: { emoji: string; text: string }) => {
+    playTap(580);
+    setStatus(next);
+    setOpen(false);
+    try {
+      localStorage.setItem('samedhub-profile-status', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => {
+          playTap(520);
+          setOpen((p) => !p);
+        }}
+        className="w-full flex items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--fg)] hover:border-[var(--border-strong)] transition-colors"
+        title="Durumunu değiştir"
+      >
+        <span>{status.emoji}</span>
+        <span className="truncate">{status.text}</span>
+        <span className="ml-auto text-[10px] text-[var(--muted)]">Edit</span>
+      </button>
+
+      {open && (
+        <div className="mt-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 shadow-xl space-y-0.5 animate-spring">
+          {STATUS_PRESETS.map((p) => (
+            <button
+              key={p.text}
+              type="button"
+              onClick={() => choose(p)}
+              className="w-full flex items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-[var(--fg)] hover:bg-[var(--surface-2)]"
+            >
+              <span>{p.emoji}</span>
+              <span>{p.text}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

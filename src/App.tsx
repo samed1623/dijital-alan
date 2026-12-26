@@ -20,6 +20,7 @@ import {
   ChevronDown,
   CircleDot,
   Code2,
+  Compass,
   Copy,
   Download,
   DownloadCloud,
@@ -41,6 +42,7 @@ import {
   Maximize2,
   Menu,
   MessageSquare,
+  MessagesSquare,
   Minimize2,
   Moon,
   Palette,
@@ -50,11 +52,13 @@ import {
   Search,
   Send,
   Settings,
+  Shield,
   Smartphone,
   Sparkles,
   Star,
   Sun,
   Tag,
+  Terminal,
   Trash2,
   UserRound,
   Volume2,
@@ -138,10 +142,15 @@ import { RepoSettingsView } from './components/RepoSettingsView';
 import { RepoActionsView } from './components/RepoActionsView';
 import { RepoProjectsView } from './components/RepoProjectsView';
 import { RepoWikiView } from './components/RepoWikiView';
+import { RepoSecurityView } from './components/RepoSecurityView';
+import { RepoDiscussionsView } from './components/RepoDiscussionsView';
+import { GitHubDevIde } from './components/GitHubDevIde';
+import { ExploreView } from './components/ExploreView';
 import {
   EmojiReactionBar,
   NotificationsBell,
   ProfileAchievements,
+  ProfileStatusBadge,
   ShortcutsHelpModal,
   type NotificationItem
 } from './components/GitHubExtras';
@@ -165,15 +174,17 @@ const ACCENT_CYCLE: { id: AccentTheme; label: string; dot: string }[] = [
   { id: 'coral', label: 'Mercan', dot: '#F18E33' }
 ];
 
-type MainSection = 'repos' | 'snippets' | 'tools';
+type MainSection = 'repos' | 'explore' | 'snippets' | 'tools';
 type HomeFilter = 'all' | 'mine' | 'starred';
 type RepoTab =
   | 'code'
   | 'issues'
   | 'prs'
+  | 'discussions'
   | 'actions'
   | 'projects'
   | 'wiki'
+  | 'security'
   | 'commits'
   | 'releases'
   | 'insights'
@@ -432,8 +443,9 @@ export default function App() {
     }
   }, []);
 
-  // Global Cmd/Ctrl+K, GitHub '/', '?', and 'g + key' navigation shortcuts
+  // Global Cmd/Ctrl+K, GitHub '/', '?', '.', and 'g + key' navigation shortcuts
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showDevIde, setShowDevIde] = useState(false);
   const gChordTimerRef = useRef<number | null>(null);
   const gChordArmedRef = useRef(false);
 
@@ -471,6 +483,12 @@ export default function App() {
         return;
       }
 
+      if (e.key === '.' && selectedRepoId && section === 'repos') {
+        e.preventDefault();
+        setShowDevIde(true);
+        return;
+      }
+
       const k = e.key.toLowerCase();
       if (gChordArmedRef.current) {
         gChordArmedRef.current = false;
@@ -480,9 +498,11 @@ export default function App() {
             c: 'code',
             i: 'issues',
             p: 'prs',
+            d: 'discussions',
             a: 'actions',
             b: 'projects',
             w: 'wiki',
+            e: 'security',
             s: 'settings'
           };
           if (map[k]) {
@@ -2866,9 +2886,11 @@ export default function App() {
                   ['code', 'Code', Code2, null],
                   ['issues', 'Issues', CircleDot, repoIssues.filter((i) => i.status === 'open').length],
                   ['prs', 'Pull requests', GitPullRequest, repoPullRequests.filter((p) => p.status === 'open').length],
+                  ['discussions', 'Discussions', MessagesSquare, null],
                   ['actions', 'Actions', PlayCircle, null],
                   ['projects', 'Projects', Kanban, null],
                   ['wiki', 'Wiki', BookOpen, repoFiles.filter((f) => /^wiki\/.+\.md$/i.test(f.path)).length || null],
+                  ['security', 'Security', Shield, null],
                   ['commits', 'Commits', GitCommitHorizontal, selectedRepoCommits.length],
                   ['releases', 'Releases', Tag, repoReleases.length],
                   ['insights', 'Insights', BarChart3, null],
@@ -2934,6 +2956,19 @@ export default function App() {
                 <FolderGit2 className="h-4 w-4 shrink-0" />
                 <span>Repositories</span>
                 <span className="gh-counter">{allRepos.length}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(520);
+                  setSection('explore');
+                  setSelectedRepoId(null);
+                }}
+                className={`gh-tab ${section === 'explore' ? 'gh-tab-active' : ''}`}
+              >
+                <Compass className="h-4 w-4 shrink-0" />
+                <span>Explore</span>
               </button>
 
               <button
@@ -3018,6 +3053,32 @@ export default function App() {
               </a>
             )}
           </div>
+        )}
+
+        {/* SECTION: EXPLORE & TRENDING */}
+        {section === 'explore' && (
+          <ExploreView
+            repos={allRepos}
+            commits={allCommits}
+            snippets={allSnippets}
+            starCountByRepo={starCountByRepo}
+            userStarredRepoIds={userStarredRepoIds}
+            onOpenRepo={(repoId) => {
+              setSection('repos');
+              setSelectedRepoId(repoId);
+              setRepoTab('code');
+              setSelectedFileId(null);
+            }}
+            onToggleStar={handleToggleStar}
+            onOpenGists={() => {
+              setSection('snippets');
+              setSelectedRepoId(null);
+            }}
+            onOpenGitHubImport={async () => {
+              const activeUser = await ensureSignedIn();
+              if (activeUser) setShowGitHubImport(true);
+            }}
+          />
         )}
 
         {/* SECTION: SNIPPETS */}
@@ -3107,6 +3168,8 @@ export default function App() {
                   </p>
                 </div>
               </div>
+
+              <ProfileStatusBadge />
 
               <p className="m-0 text-sm leading-relaxed text-[var(--fg)]/90">
                 {activeProfile?.bio ||
@@ -3217,6 +3280,40 @@ export default function App() {
             <div className="min-w-0 space-y-6">
               {profileTab === 'overview' ? (
                 <>
+                  {/* Special GitHub Profile README Card (handle/handle or profile repo) */}
+                  {(() => {
+                    const specialRepo = allRepos.find(
+                      (r) =>
+                        r.readme.trim().length > 0 &&
+                        (r.name.toLowerCase() === displayProfileHandle.toLowerCase() ||
+                          r.name.toLowerCase() === 'profile')
+                    );
+                    if (!specialRepo) return null;
+                    return (
+                      <section className="rounded-md border border-[var(--border)] bg-[var(--bg)] overflow-hidden">
+                        <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2 text-xs mono text-[var(--muted)]">
+                          <span>
+                            {specialRepo.ownerName} /{' '}
+                            <strong className="text-[var(--fg)]">README.md</strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedRepoId(specialRepo.id);
+                              setRepoTab('readme');
+                            }}
+                            className="text-[11px] font-sans font-semibold text-[var(--link)] hover:underline"
+                          >
+                            Düzenle
+                          </button>
+                        </div>
+                        <div className="p-4 sm:p-5">
+                          <MarkdownView content={specialRepo.readme} />
+                        </div>
+                      </section>
+                    );
+                  })()}
+
                   {/* Pinned / Popular Repositories (2-column GitHub Grid) */}
                   <section className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3617,6 +3714,19 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTap(600);
+                    setShowDevIde(true);
+                  }}
+                  className="gh-btn h-7 px-2.5 mono text-[11px]"
+                  title="SamedHub.dev tam ekran Web IDE aç (kısayol: .)"
+                >
+                  <Terminal className="h-3.5 w-3.5 text-[#58A6FF]" />
+                  <span>.dev IDE</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => handleToggleWatchRepo(selectedRepo)}
@@ -4631,6 +4741,33 @@ export default function App() {
               </div>
             )}
 
+            {repoTab === 'discussions' && (
+              <RepoDiscussionsView
+                repo={selectedRepo}
+                issues={repoIssues}
+                comments={repoComments}
+                canMarkAnswer={isSelectedRepoOwner}
+                onCreateDiscussion={handleCreateIssue}
+                onAddReply={async (issue, body) => {
+                  const activeUser = await ensureSignedIn();
+                  if (!activeUser) return;
+                  await addDoc(collection(db, 'issue_comments'), {
+                    issueId: issue.id,
+                    repoId: issue.repoId,
+                    repoOwnerId: issue.repoOwnerId,
+                    ownerId: activeUser.uid,
+                    authorName: getDisplayHandle(activeUser),
+                    repoIsPublic: issue.repoIsPublic,
+                    body: body.slice(0, 2000),
+                    createdAt: new Date().toISOString()
+                  });
+                  playTap(660);
+                  notify('Tartışma yanıtı eklendi');
+                }}
+                onNotify={notify}
+              />
+            )}
+
             {repoTab === 'actions' && (
               <RepoActionsView
                 repo={selectedRepo}
@@ -4676,6 +4813,40 @@ export default function App() {
                 onDeleteWikiPage={handleDeleteFile}
               />
             )}
+
+            {repoTab === 'security' && (
+              <RepoSecurityView
+                repo={selectedRepo}
+                files={repoFiles}
+                canEdit={isSelectedRepoOwner}
+                onOpenFileAtLine={(fileId, lineNo) => {
+                  setRepoTab('code');
+                  setSelectedFileId(fileId);
+                  setSelectedLineRange(
+                    lineNo ? { start: lineNo, end: lineNo } : null
+                  );
+                }}
+                onCreateSecurityPolicy={async () => {
+                  await handleCreateFile({
+                    path: 'SECURITY.md',
+                    language: 'Markdown',
+                    commitMessage: 'Create SECURITY.md',
+                    content: `# Security Policy\n\n## Supported Versions\n\n| Version | Supported |\n| ------- | --------- |\n| latest  | ✅        |\n\n## Reporting a Vulnerability\n\n${selectedRepo.name} reposunda bir güvenlik açığı bulursanız lütfen repo sahibine Issues / Discussions üzerinden sorumlu şekilde bildirin.\n`
+                  });
+                }}
+              />
+            )}
+
+            <GitHubDevIde
+              open={showDevIde}
+              repo={selectedRepo}
+              files={repoFiles}
+              canEdit={isSelectedRepoOwner}
+              initialFileId={selectedFileId}
+              onClose={() => setShowDevIde(false)}
+              onSaveFile={handleSaveFileEdit}
+              onNotify={notify}
+            />
 
             {repoTab === 'insights' && (
               <RepoInsightsView
@@ -4849,6 +5020,16 @@ export default function App() {
                       setSelectedRepoId(null);
                       setProfileTab('repositories');
                       setHomeFilter('all');
+                      setShowSideDrawer(false);
+                    }
+                  },
+                  {
+                    label: 'Explore & Trending',
+                    Icon: Compass,
+                    active: section === 'explore',
+                    onClick: () => {
+                      setSection('explore');
+                      setSelectedRepoId(null);
                       setShowSideDrawer(false);
                     }
                   },
