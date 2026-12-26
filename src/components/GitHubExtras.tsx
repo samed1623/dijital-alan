@@ -446,7 +446,7 @@ const STATUS_PRESETS = [
   { emoji: '🎯', text: 'Odaklanıyor' },
   { emoji: '🚀', text: 'Yayınlıyor' },
   { emoji: '☕', text: 'Kod yazıyor' },
-  { emoji: '🛠️', text: 'MyBB tema geliştiriyor' },
+  { emoji: '🤝', text: 'Açık kaynağa katkı yapıyor' },
   { emoji: '🏝️', text: 'Tatilde' }
 ] as const;
 
@@ -538,7 +538,7 @@ export function StarListsPanel({
     }
     return [
       { id: 'fav', name: '⭐ Favoriler', repoIds: [] },
-      { id: 'themes', name: '🎨 Temalar & UI', repoIds: [] }
+      { id: 'tools', name: '🛠️ Topluluk Araçları', repoIds: [] }
     ];
   });
   const [creating, setCreating] = useState(false);

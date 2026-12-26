@@ -28,7 +28,7 @@ interface CommandPaletteProps {
   onJumpTools: () => void;
 }
 
-const QUALIFIER_CHIPS = ['lang:typescript', 'lang:python', 'is:starred', 'topic:mybb'];
+const QUALIFIER_CHIPS = ['lang:typescript', 'lang:python', 'is:starred', 'topic:open-source'];
 
 export function CommandPalette({
   open,

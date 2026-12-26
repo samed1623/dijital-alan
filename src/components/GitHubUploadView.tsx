@@ -302,9 +302,10 @@ export function GitHubUploadView({
             : 'Dosyaları sürükleyip buraya bırak'}
         </h3>
         <p className="m-0 text-xs text-[var(--muted)] max-w-md mx-auto leading-relaxed">
-          MyBB teması (<span className="mono">.zip</span>, <span className="mono">.xml</span>,{' '}
-          <span className="mono">.php</span>, <span className="mono">.css</span>,{' '}
-          <span className="mono">.js</span>, <span className="mono">.png/.gif</span>) veya komple proje klasörü desteklenir.
+          Komple proje klasörleri, kaynak kodlar (<span className="mono">.zip</span>,{' '}
+          <span className="mono">.ts/.js</span>, <span className="mono">.py</span>,{' '}
+          <span className="mono">.php</span>, <span className="mono">.html/.css</span>,{' '}
+          <span className="mono">.xml</span>) ve medya dosyaları desteklenir.
         </p>
 
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">

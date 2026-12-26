@@ -265,7 +265,7 @@ export function RepoSettingsView({
                       handleAddTag();
                     }
                   }}
-                  placeholder="ör: mybb, react, theme"
+                  placeholder="ör: open-source, react, cli, api"
                   className="h-8 flex-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs text-[var(--fg)] outline-none focus:border-[var(--link)]"
                 />
                 <button

@@ -35,7 +35,7 @@ const DISC_CATEGORIES: {
   { id: 'all', emoji: '💬', label: 'All discussions', desc: 'Tüm sohbetler' },
   { id: 'soru', emoji: '🙏', label: 'Q&A', desc: 'Sorular & çözümler' },
   { id: 'ozellik', emoji: '💡', label: 'Ideas', desc: 'Yeni özellik fikirleri' },
-  { id: 'tasarim', emoji: '🙌', label: 'Show & tell', desc: 'Tema & tasarım vitrini' },
+  { id: 'tasarim', emoji: '🙌', label: 'Show & tell', desc: 'Proje & demo vitrini' },
   { id: 'bug', emoji: '📣', label: 'Announcements', desc: 'Duyurular & bildirimler' }
 ];
 

@@ -706,7 +706,7 @@ export function FileTreeView({
           </div>
           <div className="p-6 text-center space-y-3">
             <p className="m-0 text-xs sm:text-sm text-[var(--muted)]">
-              Yeni bir dosya oluşturarak veya elindeki proje / <strong>MyBB tema (.zip)</strong> dosyalarını yükleyerek başla.
+              Yeni bir dosya oluşturarak veya projenin kaynak dosyalarını / <strong>.ZIP arşivini</strong> yükleyerek başla.
             </p>
             {canEdit && (
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">

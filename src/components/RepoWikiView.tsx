@@ -238,7 +238,7 @@ export function RepoWikiView({
           Welcome to the {repo.name} wiki!
         </h2>
         <p className="m-0 mx-auto max-w-md text-xs text-[var(--muted)] leading-relaxed">
-          Proje kurulum rehberleri, MyBB tema notları veya API dokümanlarını Markdown sayfaları halinde burada saklayabilirsin.
+          Proje kurulum rehberleri, katkı kılavuzları ve API dokümanlarını topluluk için Markdown sayfaları halinde burada paylaşabilirsin.
         </p>
         {canEdit && (
           <button

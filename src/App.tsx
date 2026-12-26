@@ -3182,7 +3182,7 @@ export default function App() {
 
               <p className="m-0 text-sm leading-relaxed text-[var(--fg)]/90">
                 {activeProfile?.bio ||
-                  'Kişisel repolar, MyBB temaları, açık kaynak projeler, Gist snippet’ler ve canlı Kod Lab.'}
+                  'Açık kaynak projeler, topluluk araçları, paylaşılan kod parçacıkları ve canlı Kod Lab.'}
               </p>
 
               <button
