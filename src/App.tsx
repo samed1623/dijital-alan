@@ -35,7 +35,9 @@ import {
   GitMerge,
   GitPullRequest,
   Globe,
+  Heart,
   Kanban,
+  Layers,
   Lock,
   LogIn,
   LogOut,
@@ -47,6 +49,7 @@ import {
   Milestone,
   Minimize2,
   Moon,
+  Package,
   Palette,
   Pin,
   PlayCircle,
@@ -157,6 +160,9 @@ import { ExploreView } from './components/ExploreView';
 import { GitHubPagesModal } from './components/GitHubPagesModal';
 import { RepoCompareView } from './components/RepoCompareView';
 import { MarkdownCommentComposer } from './components/MarkdownCommentComposer';
+import { PackagesView } from './components/PackagesView';
+import { SponsorsModal } from './components/SponsorsModal';
+import { PrReviewPanel, type MergeStrategy } from './components/PrReviewPanel';
 import {
   IssueLabelsView,
   IssueMilestonesView
@@ -195,7 +201,7 @@ const ACCENT_CYCLE: { id: AccentTheme; label: string; dot: string }[] = [
   { id: 'coral', label: 'Mercan', dot: '#F18E33' }
 ];
 
-type MainSection = 'repos' | 'explore' | 'snippets' | 'tools';
+type MainSection = 'repos' | 'explore' | 'packages' | 'snippets' | 'tools';
 type HomeFilter = 'all' | 'mine' | 'starred';
 type RepoTab =
   | 'code'
@@ -470,6 +476,8 @@ export default function App() {
   const [showDevIde, setShowDevIde] = useState(false);
   const [showPagesModal, setShowPagesModal] = useState(false);
   const [showCiteModal, setShowCiteModal] = useState(false);
+  const [showSponsorsModal, setShowSponsorsModal] = useState(false);
+  const [templating, setTemplating] = useState(false);
   const [inspectDevHandle, setInspectDevHandle] = useState<string | null>(null);
   const [issueSubView, setIssueSubView] = useState<'list' | 'labels' | 'milestones'>('list');
   const [issueLabelFilter, setIssueLabelFilter] = useState<IssueLabel | null>(null);
@@ -1953,7 +1961,10 @@ export default function App() {
     }
   };
 
-  const handleMergePullRequest = async (pr: PullRequestItem) => {
+  const handleMergePullRequest = async (
+    pr: PullRequestItem,
+    strategy: MergeStrategy = 'merge'
+  ) => {
     if (!selectedRepo) return;
     const activeUser = await ensureSignedIn();
     if (!activeUser || activeUser.uid !== selectedRepo.ownerId) {
@@ -1964,7 +1975,13 @@ export default function App() {
 
     setMergingPrId(pr.id);
     const now = new Date().toISOString();
-    const mergeMsg = `Merge PR (${pr.sourceBranch}): ${pr.title}`.slice(0, 140);
+    const prefix =
+      strategy === 'squash'
+        ? 'Squash merge PR'
+        : strategy === 'rebase'
+          ? 'Rebase merge PR'
+          : 'Merge PR';
+    const mergeMsg = `${prefix} (${pr.sourceBranch}): ${pr.title}`.slice(0, 140);
 
     try {
       const existingFile = repoFiles.find((f) => f.path === pr.filePath);
@@ -2427,6 +2444,81 @@ export default function App() {
       }
       notify(exists ? `${clean} takibi bırakıldı` : `${clean} takip ediliyor`);
       return next;
+    });
+  };
+
+  const handleUseRepoAsTemplate = async (sourceRepo: Repo) => {
+    if (templating) return;
+    const activeUser = await ensureSignedIn();
+    if (!activeUser) return;
+    setTemplating(true);
+    const now = new Date().toISOString();
+    const suffix = Math.floor(100 + Math.random() * 900);
+    const newName = `${sourceRepo.name.slice(0, 46)}-app-${suffix}`;
+    try {
+      const repoRef = await addDoc(collection(db, 'repos'), {
+        name: newName,
+        description: sourceRepo.description || `${sourceRepo.name} şablonundan oluşturuldu.`,
+        language: sourceRepo.language,
+        tags: (sourceRepo.tags || []).slice(0, 6),
+        visibility: 'public',
+        isPublic: true,
+        defaultBranch: sourceRepo.defaultBranch || 'main',
+        readme: sourceRepo.readme,
+        ownerId: activeUser.uid,
+        ownerName: getDisplayHandle(activeUser),
+        ownerPhoto: activeUser.photoURL || '',
+        createdAt: now,
+        updatedAt: now
+      });
+
+      const sourceFiles = repoFiles.filter((f) => f.repoId === sourceRepo.id);
+      for (const f of sourceFiles) {
+        await addDoc(collection(db, 'files'), {
+          repoId: repoRef.id,
+          ownerId: activeUser.uid,
+          repoIsPublic: true,
+          path: f.path,
+          content: f.content,
+          language: f.language,
+          commitMessage: `Initial commit from template ${sourceRepo.name}`.slice(0, 140),
+          updatedAt: now
+        });
+      }
+
+      await addDoc(collection(db, 'commits'), {
+        repoId: repoRef.id,
+        ownerId: activeUser.uid,
+        authorName: getDisplayHandle(activeUser),
+        repoIsPublic: true,
+        sha: generateShortSha(),
+        message: `Initial commit from template ${sourceRepo.name} (${sourceFiles.length} dosya)`.slice(0, 155),
+        filePath: sourceFiles[0]?.path || 'README.md',
+        additions: Math.max(1, sourceFiles.length),
+        deletions: 0,
+        createdAt: now
+      });
+
+      playCommitSuccess();
+      setSelectedRepoId(repoRef.id);
+      setRepoTab('code');
+      notify(`Şablondan yeni repo oluşturuldu: ${newName}`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'repos');
+      setErrorBanner('Şablondan repo oluşturulamadı.');
+    } finally {
+      setTemplating(false);
+    }
+  };
+
+  const handleForkSnippet = async (snip: Snippet) => {
+    await handleCreateSnippet({
+      title: `${snip.title.slice(0, 78)} (fork)`,
+      description: snip.description || `${snip.authorName} Gist kopyası`,
+      code: snip.code,
+      language: snip.language,
+      category: snip.category,
+      isPublic: true
     });
   };
 
@@ -3078,6 +3170,20 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   playTap(520);
+                  setSection('packages');
+                  setSelectedRepoId(null);
+                }}
+                className={`gh-tab ${section === 'packages' ? 'gh-tab-active' : ''}`}
+              >
+                <Package className="h-4 w-4 shrink-0" />
+                <span>Packages</span>
+                <span className="gh-counter">{allRepos.length}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playTap(520);
                   setSection('snippets');
                   setSelectedRepoId(null);
                 }}
@@ -3184,6 +3290,21 @@ export default function App() {
           />
         )}
 
+        {/* SECTION: PACKAGES REGISTRY */}
+        {section === 'packages' && (
+          <PackagesView
+            repos={allRepos}
+            starCountByRepo={starCountByRepo}
+            onOpenRepo={(repoId, tab) => {
+              setSection('repos');
+              setSelectedRepoId(repoId);
+              setRepoTab(tab || 'code');
+              setSelectedFileId(null);
+            }}
+            onNotify={notify}
+          />
+        )}
+
         {/* SECTION: SNIPPETS */}
         {section === 'snippets' && (
           <SnippetLibrary
@@ -3196,6 +3317,7 @@ export default function App() {
             }}
             onUpdate={handleUpdateSnippet}
             onDelete={handleDeleteSnippet}
+            onFork={handleForkSnippet}
             onSeedLibrary={handleSeedLibrary}
             onRunInLab={openInPlayground}
             onCodeShot={setCodeShotPayload}
@@ -3279,18 +3401,32 @@ export default function App() {
                   'Açık kaynak projeler, topluluk araçları, paylaşılan kod parçacıkları ve canlı Kod Lab.'}
               </p>
 
-              <button
-                type="button"
-                onClick={async () => {
-                  playTap(560);
-                  const activeUser = await ensureSignedIn();
-                  if (activeUser) setShowProfileModal(true);
-                }}
-                className="gh-btn w-full h-8 px-3"
-              >
-                <UserRound className="h-3.5 w-3.5 text-[var(--muted)]" />
-                <span>Edit profile</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    playTap(560);
+                    const activeUser = await ensureSignedIn();
+                    if (activeUser) setShowProfileModal(true);
+                  }}
+                  className="gh-btn flex-1 h-8 px-3"
+                >
+                  <UserRound className="h-3.5 w-3.5 text-[var(--muted)]" />
+                  <span>Edit profile</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTap(600);
+                    setShowSponsorsModal(true);
+                  }}
+                  className="gh-btn h-8 px-2.5 shrink-0"
+                  title="Açık kaynak destek & FUNDING.yml"
+                >
+                  <Heart className="h-3.5 w-3.5 text-[#DB61A2]" />
+                  <span>Sponsor</span>
+                </button>
+              </div>
 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
                 <span className="inline-flex items-center gap-1">
@@ -3835,6 +3971,32 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {selectedRepo.isPublic && (
+                  <button
+                    type="button"
+                    disabled={templating}
+                    onClick={() => handleUseRepoAsTemplate(selectedRepo)}
+                    className="gh-btn-green h-7 px-2.5 text-[11px] disabled:opacity-60"
+                    title="Bu repoyu şablon alarak sıfırdan yeni repo oluştur"
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    <span>{templating ? '...' : 'Use template'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTap(600);
+                    setShowSponsorsModal(true);
+                  }}
+                  className="gh-btn h-7 px-2.5 text-[11px]"
+                  title="Sponsor & FUNDING.yml"
+                >
+                  <Heart className="h-3.5 w-3.5 text-[#DB61A2]" />
+                  <span>Sponsor</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -4497,6 +4659,19 @@ export default function App() {
                               <div className="pl-6">
                                 <EmojiReactionBar targetKey={`pr-${pr.id}`} />
                               </div>
+
+                              <PrReviewPanel
+                                pr={pr}
+                                currentAuthor={
+                                  user ? getDisplayHandle(user) : displayProfileHandle
+                                }
+                                canMerge={isSelectedRepoOwner}
+                                merging={mergingPrId === pr.id}
+                                onMerge={(strategy) =>
+                                  handleMergePullRequest(pr, strategy)
+                                }
+                                onNotify={notify}
+                              />
 
                               {isExpanded && (
                                 <CommitDiffView
@@ -5388,6 +5563,16 @@ export default function App() {
                     }
                   },
                   {
+                    label: `Packages (${allRepos.length})`,
+                    Icon: Package,
+                    active: section === 'packages',
+                    onClick: () => {
+                      setSection('packages');
+                      setSelectedRepoId(null);
+                      setShowSideDrawer(false);
+                    }
+                  },
+                  {
                     label: `Gists (${allSnippets.length})`,
                     Icon: Code2,
                     active: section === 'snippets',
@@ -5652,6 +5837,25 @@ export default function App() {
           setSelectedFileId(null);
         }}
         onClose={() => setInspectDevHandle(null)}
+      />
+      <SponsorsModal
+        open={showSponsorsModal}
+        targetName={selectedRepo ? selectedRepo.name : displayProfileHandle}
+        canCreateFunding={Boolean(selectedRepo && isSelectedRepoOwner)}
+        onCreateFundingFile={
+          selectedRepo && isSelectedRepoOwner
+            ? async () => {
+                await handleCreateFile({
+                  path: '.github/FUNDING.yml',
+                  language: 'Config',
+                  commitMessage: 'Create .github/FUNDING.yml',
+                  content: `# Açık kaynak destek bağlantıları\ngithub: [${selectedRepo.ownerName}]\ncustom: ["https://samedbinay.cloud.run"]\n`
+                });
+              }
+            : undefined
+        }
+        onClose={() => setShowSponsorsModal(false)}
+        onNotify={notify}
       />
 
       {toast && (

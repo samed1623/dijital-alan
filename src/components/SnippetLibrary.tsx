@@ -4,6 +4,8 @@ import {
   Check,
   Code2,
   Copy,
+  ExternalLink,
+  GitFork,
   Globe,
   Lock,
   Pencil,
@@ -45,6 +47,7 @@ interface SnippetLibraryProps {
     patch: { title: string; description: string; code: string }
   ) => Promise<void>;
   onDelete: (snippet: Snippet) => Promise<void>;
+  onFork?: (snippet: Snippet) => Promise<void>;
   onSeedLibrary: () => Promise<void>;
   onRunInLab: (payload: PlaygroundPayload) => void;
   onCodeShot?: (payload: CodeShotPayload) => void;
@@ -58,6 +61,7 @@ export function SnippetLibrary({
   onOpenNew,
   onUpdate,
   onDelete,
+  onFork,
   onSeedLibrary,
   onRunInLab,
   onCodeShot,
@@ -397,12 +401,64 @@ export function SnippetLibrary({
                         )}
                         <button
                           type="button"
+                          onClick={() => {
+                            playTap(560);
+                            const blob = new Blob([snip.code], {
+                              type: 'text/plain;charset=utf-8'
+                            });
+                            const url = URL.createObjectURL(blob);
+                            window.open(url, '_blank', 'noopener,noreferrer');
+                            setTimeout(() => URL.revokeObjectURL(url), 15000);
+                          }}
+                          className="gh-btn h-8 px-2 text-[11px]"
+                          title="Raw olarak aç"
+                        >
+                          <ExternalLink className="h-3 w-3 text-[var(--muted)]" />
+                          <span>Raw</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            playTap(580);
+                            const langTag = snip.language
+                              .toLowerCase()
+                              .replace(/[^a-z0-9]/g, '');
+                            const md = `### ${snip.title}\n\`\`\`${langTag}\n${snip.code}\n\`\`\``;
+                            try {
+                              await navigator.clipboard.writeText(md);
+                              onNotify('Markdown Embed kodu kopyalandı');
+                            } catch {
+                              onNotify('Kopyalanamadı');
+                            }
+                          }}
+                          className="gh-btn h-8 px-2 text-[11px]"
+                          title="Markdown Embed kopyala"
+                        >
+                          <Code2 className="h-3 w-3 text-[var(--muted)]" />
+                          <span className="hidden sm:inline">Embed</span>
+                        </button>
+                        {onFork && snip.isPublic && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playTap(600);
+                              void onFork(snip);
+                            }}
+                            className="gh-btn h-8 px-2 text-[11px]"
+                            title="Bu Gist'i kendi hesabına Fork et"
+                          >
+                            <GitFork className="h-3 w-3 text-[var(--muted)]" />
+                            <span>Fork</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
                           onClick={() => handleCopy(snip)}
-                          className="btn-spring inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs font-medium text-[var(--fg)]"
+                          className="gh-btn h-8 px-2.5 text-[11px]"
                         >
                           {copiedId === snip.id ? (
                             <>
-                              <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                              <Check className="h-3.5 w-3.5 text-[#3FB950]" />
                               <span>Kopyalandı</span>
                             </>
                           ) : (
