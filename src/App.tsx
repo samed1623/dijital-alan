@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  BarChart3,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -23,6 +24,7 @@ import {
   Download,
   DownloadCloud,
   ExternalLink,
+  Eye,
   FolderArchive,
   FolderGit2,
   GitBranch,
@@ -45,6 +47,7 @@ import {
   Plus,
   Search,
   Send,
+  Settings,
   Smartphone,
   Sparkles,
   Star,
@@ -128,6 +131,8 @@ import { GitHubUploadView } from './components/GitHubUploadView';
 import { CodeShotModal, type CodeShotPayload } from './components/CodeShotModal';
 import { ActivityFeed } from './components/ActivityFeed';
 import { ReadmeEditor } from './components/ReadmeEditor';
+import { RepoInsightsView } from './components/RepoInsightsView';
+import { RepoSettingsView } from './components/RepoSettingsView';
 import {
   CreateFileModal,
   CreateIssueModal,
@@ -150,7 +155,15 @@ const ACCENT_CYCLE: { id: AccentTheme; label: string; dot: string }[] = [
 
 type MainSection = 'repos' | 'snippets' | 'tools';
 type HomeFilter = 'all' | 'mine' | 'starred';
-type RepoTab = 'code' | 'commits' | 'prs' | 'issues' | 'releases' | 'readme';
+type RepoTab =
+  | 'code'
+  | 'commits'
+  | 'prs'
+  | 'issues'
+  | 'releases'
+  | 'insights'
+  | 'settings'
+  | 'readme';
 
 export default function App() {
   const [section, setSection] = useState<MainSection>('repos');
@@ -234,6 +247,31 @@ export default function App() {
   const [showCreateMenu, setShowCreateMenu] = useState(false);
   const [showSideDrawer, setShowSideDrawer] = useState(false);
   const [drawerFilter, setDrawerFilter] = useState('');
+  const [watchedRepoIds, setWatchedRepoIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('samedhub-watched-repos');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((x): x is string => typeof x === 'string');
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const [selectedLineRange, setSelectedLineRange] = useState<{
+    start: number;
+    end: number;
+  } | null>(null);
+  const [issueDraft, setIssueDraft] = useState<{
+    title: string;
+    body: string;
+  } | null>(null);
+  const deepLinkAppliedRef = useRef(false);
+  const pendingDeepFileRef = useRef<{
+    filePath: string;
+    lineRange: { start: number; end: number } | null;
+  } | null>(null);
   const [mergingPrId, setMergingPrId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [forking, setForking] = useState(false);
@@ -2144,6 +2182,159 @@ export default function App() {
     }
   };
 
+  const handleUpdateRepoSettings = async (patch: {
+    name: string;
+    description: string;
+    language: string;
+    tags: string[];
+    defaultBranch: string;
+  }) => {
+    if (!selectedRepo) return;
+    const activeUser = await ensureSignedIn();
+    if (!activeUser || activeUser.uid !== selectedRepo.ownerId) return;
+    try {
+      await updateDoc(doc(db, 'repos', selectedRepo.id), {
+        name: patch.name,
+        description: patch.description,
+        language: patch.language,
+        tags: patch.tags,
+        defaultBranch: patch.defaultBranch,
+        updatedAt: new Date().toISOString()
+      });
+      playCommitSuccess();
+      notify('Repo ayarları kaydedildi!');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `repos/${selectedRepo.id}`);
+      setErrorBanner('Repo ayarları güncellenemedi.');
+      throw err;
+    }
+  };
+
+  const handleToggleWatchRepo = (repo: Repo) => {
+    playTap(580);
+    setWatchedRepoIds((prev) => {
+      const exists = prev.includes(repo.id);
+      const next = exists ? prev.filter((id) => id !== repo.id) : [...prev, repo.id];
+      try {
+        localStorage.setItem('samedhub-watched-repos', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      notify(exists ? `${repo.name} takibi bırakıldı` : `${repo.name} takibe alındı`);
+      return next;
+    });
+  };
+
+  const handleTogglePinRepo = async (repo: Repo) => {
+    const activeUser = await ensureSignedIn();
+    if (!activeUser) return;
+    const existing = profiles.find((p) => p.uid === activeUser.uid);
+    const currentPinned = existing?.pinnedRepoIds || [];
+    const alreadyPinned = currentPinned.includes(repo.id);
+    if (!alreadyPinned && currentPinned.length >= 4) {
+      notify('En fazla 4 repo profile sabitlenebilir');
+      return;
+    }
+    const nextPinned = alreadyPinned
+      ? currentPinned.filter((id) => id !== repo.id)
+      : [...currentPinned, repo.id];
+
+    const fallbackHandle = getDisplayHandle(activeUser)
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]/g, '')
+      .slice(0, 32) || 'samed1623';
+
+    try {
+      await setDoc(doc(db, 'profiles', activeUser.uid), {
+        uid: activeUser.uid,
+        isPublic: true,
+        displayName: existing?.displayName || getDisplayHandle(activeUser),
+        handle: existing?.handle || fallbackHandle,
+        bio: existing?.bio || '',
+        location: existing?.location || '',
+        websiteUrl: existing?.websiteUrl || '',
+        githubHandle: existing?.githubHandle || '',
+        pinnedRepoIds: nextPinned,
+        updatedAt: new Date().toISOString()
+      });
+      playTap(640);
+      notify(alreadyPinned ? 'Repo sabitlemesi kaldırıldı' : 'Repo profile sabitlendi!');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `profiles/${activeUser.uid}`);
+      setErrorBanner('Sabitleme güncellenemedi.');
+    }
+  };
+
+  const handleQuickCreateTemplateFile = async (type: 'license' | 'gitignore') => {
+    if (!selectedRepo) return;
+    const year = new Date().getFullYear();
+    const author = selectedRepo.ownerName || 'Samed';
+    if (type === 'license') {
+      await handleCreateFile({
+        path: 'LICENSE',
+        language: 'Metin',
+        commitMessage: 'Create LICENSE (MIT)',
+        content: `MIT License\n\nCopyright (c) ${year} ${author}\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.`
+      });
+    } else {
+      await handleCreateFile({
+        path: '.gitignore',
+        language: 'Config',
+        commitMessage: 'Create .gitignore',
+        content: `# Dependencies\nnode_modules/\n.pnp\n\n# Build outputs\ndist/\nbuild/\n.next/\nout/\n\n# Environment & secrets\n.env\n.env.local\n.env.*.local\n\n# OS & IDE\n.DS_Store\nThumbs.db\n.vscode/\n.idea/\n*.log\n`
+      });
+    }
+  };
+
+  // Restore ?repo=<id|name>&file=<path>#L10-L20 permalink deep links
+  useEffect(() => {
+    if (deepLinkAppliedRef.current || !reposLoaded || allRepos.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const repoParam = params.get('repo');
+    if (!repoParam) {
+      deepLinkAppliedRef.current = true;
+      return;
+    }
+    const target = allRepos.find(
+      (r) => r.id === repoParam || r.name.toLowerCase() === repoParam.toLowerCase()
+    );
+    if (!target) {
+      deepLinkAppliedRef.current = true;
+      return;
+    }
+
+    deepLinkAppliedRef.current = true;
+    setSection('repos');
+    setSelectedRepoId(target.id);
+    setRepoTab('code');
+
+    const fileParam = params.get('file');
+    if (fileParam) {
+      const hashMatch = window.location.hash.match(/^#L(\d+)(?:-L(\d+))?$/);
+      const parsedRange = hashMatch
+        ? {
+            start: Number.parseInt(hashMatch[1], 10),
+            end: Number.parseInt(hashMatch[2] || hashMatch[1], 10)
+          }
+        : null;
+      pendingDeepFileRef.current = {
+        filePath: fileParam,
+        lineRange: parsedRange
+      };
+    }
+  }, [reposLoaded, allRepos]);
+
+  useEffect(() => {
+    const pending = pendingDeepFileRef.current;
+    if (!pending || repoFiles.length === 0) return;
+    const match = repoFiles.find((f) => f.path === pending.filePath);
+    if (match) {
+      setSelectedFileId(match.id);
+      setSelectedLineRange(pending.lineRange);
+      pendingDeepFileRef.current = null;
+    }
+  }, [repoFiles]);
+
   const handleExportRepo = (repo: Repo) => {
     playTap(600);
     const payload = {
@@ -2531,6 +2722,10 @@ export default function App() {
                   ['prs', 'Pull requests', GitPullRequest, repoPullRequests.filter((p) => p.status === 'open').length],
                   ['commits', 'Commits', GitCommitHorizontal, selectedRepoCommits.length],
                   ['releases', 'Releases', Tag, repoReleases.length],
+                  ['insights', 'Insights', BarChart3, null],
+                  ...(isSelectedRepoOwner
+                    ? ([['settings', 'Settings', Settings, null]] as const)
+                    : ([] as const)),
                   ['readme', 'README', BookOpen, null]
                 ] as const
               ).map(([id, label, Icon, count]) => (
@@ -2542,6 +2737,7 @@ export default function App() {
                     setRepoTab(id);
                     if (id !== 'code') {
                       setSelectedFileId(null);
+                      setSelectedLineRange(null);
                       setShowUploadView(false);
                     }
                   }}
@@ -3266,27 +3462,37 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => {
-                    playCommitSuccess();
-                    downloadRepoAsZip(selectedRepo.name, selectedRepo.readme, repoFiles);
-                    notify(`${selectedRepo.name}.zip indirildi!`);
-                  }}
+                  onClick={() => handleToggleWatchRepo(selectedRepo)}
                   className="gh-btn h-7 px-2.5"
-                  title="Tüm repoyu ZIP olarak indir"
+                  title="Bu repodaki değişiklikleri takip et"
                 >
-                  <FolderArchive className="h-3.5 w-3.5 text-[var(--muted)]" />
-                  <span>ZIP</span>
+                  <Eye className="h-3.5 w-3.5 text-[var(--muted)]" />
+                  <span>
+                    {watchedRepoIds.includes(selectedRepo.id) ? 'Unwatch' : 'Watch'}
+                  </span>
+                  <span className="gh-counter ml-0.5">
+                    {watchedRepoIds.includes(selectedRepo.id) ? 1 : 0}
+                  </span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => handleExportRepo(selectedRepo)}
-                  className="gh-btn h-7 px-2"
-                  aria-label="JSON indir"
-                  title="JSON olarak dışa aktar"
-                >
-                  <Download className="h-3.5 w-3.5 text-[var(--muted)]" />
-                </button>
+                {isSelectedRepoOwner && (
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePinRepo(selectedRepo)}
+                    className="gh-btn h-7 px-2.5"
+                    title="Profilde sabitle"
+                  >
+                    <Pin className="h-3.5 w-3.5 text-[var(--muted)]" />
+                    <span>
+                      {(user &&
+                        profiles
+                          .find((p) => p.uid === user.uid)
+                          ?.pinnedRepoIds.includes(selectedRepo.id))
+                        ? 'Pinned'
+                        : 'Pin'}
+                    </span>
+                  </button>
+                )}
 
                 {selectedRepo.isPublic && (
                   <button
@@ -3297,6 +3503,15 @@ export default function App() {
                   >
                     <GitFork className="h-3.5 w-3.5 text-[var(--muted)]" />
                     <span>{forking ? '...' : 'Fork'}</span>
+                    <span className="gh-counter ml-0.5">
+                      {
+                        allRepos.filter(
+                          (r) =>
+                            r.forkedFrom ===
+                            `${selectedRepo.ownerName}/${selectedRepo.name}`
+                        ).length
+                      }
+                    </span>
                   </button>
                 )}
 
@@ -3328,17 +3543,29 @@ export default function App() {
                   </span>
                 </button>
 
-                {isSelectedRepoOwner && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteRepo(selectedRepo)}
-                    className="gh-btn h-7 px-2 text-[var(--danger)]"
-                    aria-label="Repoyu sil"
-                    title="Repoyu sil"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    playCommitSuccess();
+                    downloadRepoAsZip(selectedRepo.name, selectedRepo.readme, repoFiles);
+                    notify(`${selectedRepo.name}.zip indirildi!`);
+                  }}
+                  className="gh-btn h-7 px-2"
+                  title="Tüm repoyu ZIP olarak indir"
+                  aria-label="ZIP indir"
+                >
+                  <FolderArchive className="h-3.5 w-3.5 text-[var(--muted)]" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleExportRepo(selectedRepo)}
+                  className="gh-btn h-7 px-2"
+                  aria-label="JSON indir"
+                  title="JSON olarak dışa aktar"
+                >
+                  <Download className="h-3.5 w-3.5 text-[var(--muted)]" />
+                </button>
               </div>
             </div>
 
@@ -3356,37 +3583,67 @@ export default function App() {
                   />
                 ) : selectedFile ? (
                   <CodeViewer
+                    repoId={selectedRepo.id}
                     repoName={selectedRepo.name}
+                    ownerName={selectedRepo.ownerName}
                     file={selectedFile}
+                    commits={selectedRepoCommits}
+                    initialLineRange={selectedLineRange}
                     canEdit={isSelectedRepoOwner}
-                    onBack={() => setSelectedFileId(null)}
+                    onBack={() => {
+                      setSelectedFileId(null);
+                      setSelectedLineRange(null);
+                    }}
                     onNavigateDir={(dir) => setRepoDir(dir)}
                     onSaveEdit={handleSaveFileEdit}
                     onDeleteFile={handleDeleteFile}
+                    onReferenceInIssue={async (draft) => {
+                      const activeUser = await ensureSignedIn();
+                      if (!activeUser) return;
+                      setIssueDraft(draft);
+                      setShowNewIssue(true);
+                    }}
                     onRunInLab={openInPlayground}
                     onCodeShot={setCodeShotPayload}
+                    onNotify={notify}
                   />
                 ) : (
                   <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_270px] gap-5 items-start">
                     {/* Main Column: GitHub File Table + Inline README.md Card */}
                     <div className="space-y-4 min-w-0">
                       <FileTreeView
+                        repoId={selectedRepo.id}
                         repoName={selectedRepo.name}
                         ownerName={selectedRepo.ownerName}
                         ownerPhoto={selectedRepo.ownerPhoto}
                         defaultBranch={selectedRepo.defaultBranch || 'main'}
+                        branches={Array.from(
+                          new Set(
+                            repoPullRequests
+                              .filter((p) => p.status === 'open')
+                              .map((p) => p.sourceBranch)
+                          )
+                        )}
+                        releases={repoReleases}
                         files={repoFiles}
                         commits={selectedRepoCommits}
                         canEdit={isSelectedRepoOwner}
                         currentDir={repoDir}
                         onChangeDir={setRepoDir}
-                        onOpenFile={(id) => setSelectedFileId(id)}
+                        onOpenFile={(id, lineNo) => {
+                          setSelectedFileId(id);
+                          setSelectedLineRange(
+                            lineNo ? { start: lineNo, end: lineNo } : null
+                          );
+                        }}
                         onCreateFile={() => setShowNewFile(true)}
                         onOpenUpload={(dir) => {
                           setRepoDir(dir);
                           setShowUploadView(true);
                         }}
+                        onQuickCreateTemplate={handleQuickCreateTemplateFile}
                         onOpenCommits={() => setRepoTab('commits')}
+                        onOpenReleases={() => setRepoTab('releases')}
                         onDownloadZip={() => {
                           downloadRepoAsZip(
                             selectedRepo.name,
@@ -4212,6 +4469,38 @@ export default function App() {
               </div>
             )}
 
+            {repoTab === 'insights' && (
+              <RepoInsightsView
+                repo={selectedRepo}
+                files={repoFiles}
+                commits={selectedRepoCommits}
+                issues={repoIssues}
+                pullRequests={repoPullRequests}
+                releases={repoReleases}
+                starCount={starCountByRepo.get(selectedRepo.id) || 0}
+                onOpenFile={(fileId) => {
+                  setRepoTab('code');
+                  setSelectedFileId(fileId);
+                  setSelectedLineRange(null);
+                }}
+              />
+            )}
+
+            {repoTab === 'settings' && isSelectedRepoOwner && (
+              <RepoSettingsView
+                repo={selectedRepo}
+                isPinned={Boolean(
+                  user &&
+                    profiles
+                      .find((p) => p.uid === user.uid)
+                      ?.pinnedRepoIds.includes(selectedRepo.id)
+                )}
+                onUpdateRepo={handleUpdateRepoSettings}
+                onTogglePin={() => handleTogglePinRepo(selectedRepo)}
+                onDeleteRepo={() => handleDeleteRepo(selectedRepo)}
+              />
+            )}
+
             {repoTab === 'readme' && (
               <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
                 <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5">
@@ -4550,7 +4839,11 @@ export default function App() {
       />
       <CreateIssueModal
         open={showNewIssue}
-        onClose={() => setShowNewIssue(false)}
+        initialDraft={issueDraft}
+        onClose={() => {
+          setShowNewIssue(false);
+          setIssueDraft(null);
+        }}
         onSubmit={handleCreateIssue}
       />
       <CreateReleaseModal

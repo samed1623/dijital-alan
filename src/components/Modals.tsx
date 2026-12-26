@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Globe, Lock, X } from 'lucide-react';
 import {
   ISSUE_LABEL_META,
@@ -389,6 +389,7 @@ export function CreateFileModal({
 
 interface CreateIssueModalProps {
   open: boolean;
+  initialDraft?: { title: string; body: string } | null;
   onClose: () => void;
   onSubmit: (data: {
     title: string;
@@ -399,6 +400,7 @@ interface CreateIssueModalProps {
 
 export function CreateIssueModal({
   open,
+  initialDraft = null,
   onClose,
   onSubmit
 }: CreateIssueModalProps) {
@@ -406,6 +408,13 @@ export function CreateIssueModal({
   const [body, setBody] = useState('');
   const [label, setLabel] = useState<IssueLabel>('ozellik');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open && initialDraft) {
+      setTitle(initialDraft.title.slice(0, 120));
+      setBody(initialDraft.body.slice(0, 4000));
+    }
+  }, [open, initialDraft]);
 
   if (!open) return null;
 
