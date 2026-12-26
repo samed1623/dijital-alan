@@ -33,6 +33,7 @@ import {
   GitMerge,
   GitPullRequest,
   Globe,
+  Kanban,
   Lock,
   LogIn,
   LogOut,
@@ -44,6 +45,7 @@ import {
   Moon,
   Palette,
   Pin,
+  PlayCircle,
   Plus,
   Search,
   Send,
@@ -133,6 +135,16 @@ import { ActivityFeed } from './components/ActivityFeed';
 import { ReadmeEditor } from './components/ReadmeEditor';
 import { RepoInsightsView } from './components/RepoInsightsView';
 import { RepoSettingsView } from './components/RepoSettingsView';
+import { RepoActionsView } from './components/RepoActionsView';
+import { RepoProjectsView } from './components/RepoProjectsView';
+import { RepoWikiView } from './components/RepoWikiView';
+import {
+  EmojiReactionBar,
+  NotificationsBell,
+  ProfileAchievements,
+  ShortcutsHelpModal,
+  type NotificationItem
+} from './components/GitHubExtras';
 import {
   CreateFileModal,
   CreateIssueModal,
@@ -157,9 +169,12 @@ type MainSection = 'repos' | 'snippets' | 'tools';
 type HomeFilter = 'all' | 'mine' | 'starred';
 type RepoTab =
   | 'code'
-  | 'commits'
-  | 'prs'
   | 'issues'
+  | 'prs'
+  | 'actions'
+  | 'projects'
+  | 'wiki'
+  | 'commits'
   | 'releases'
   | 'insights'
   | 'settings'
@@ -417,28 +432,80 @@ export default function App() {
     }
   }, []);
 
-  // Global Cmd/Ctrl+K and GitHub '/' search shortcut
+  // Global Cmd/Ctrl+K, GitHub '/', '?', and 'g + key' navigation shortcuts
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const gChordTimerRef = useRef<number | null>(null);
+  const gChordArmedRef = useRef(false);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShowPalette((prev) => !prev);
-      } else if (
-        e.key === '/' &&
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.altKey &&
-        !(e.target instanceof HTMLInputElement) &&
-        !(e.target instanceof HTMLTextAreaElement) &&
-        !(e.target instanceof HTMLSelectElement)
-      ) {
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        setShowShortcuts(false);
+        setShowSideDrawer(false);
+        return;
+      }
+
+      const isTyping =
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable);
+
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === '/') {
         e.preventDefault();
         setShowPalette(true);
+        return;
+      }
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setShowShortcuts((prev) => !prev);
+        return;
+      }
+
+      const k = e.key.toLowerCase();
+      if (gChordArmedRef.current) {
+        gChordArmedRef.current = false;
+        if (gChordTimerRef.current) window.clearTimeout(gChordTimerRef.current);
+        if (selectedRepoId && section === 'repos') {
+          const map: Record<string, RepoTab> = {
+            c: 'code',
+            i: 'issues',
+            p: 'prs',
+            a: 'actions',
+            b: 'projects',
+            w: 'wiki',
+            s: 'settings'
+          };
+          if (map[k]) {
+            e.preventDefault();
+            setRepoTab(map[k]);
+            setSelectedFileId(null);
+            setShowUploadView(false);
+          }
+        }
+        return;
+      }
+
+      if (k === 'g') {
+        gChordArmedRef.current = true;
+        if (gChordTimerRef.current) window.clearTimeout(gChordTimerRef.current);
+        gChordTimerRef.current = window.setTimeout(() => {
+          gChordArmedRef.current = false;
+        }, 900);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [selectedRepoId, section]);
 
   // Auth listener + owner-scoped Firestore listeners
   useEffect(() => {
@@ -2652,6 +2719,85 @@ export default function App() {
               )}
             </button>
 
+            <NotificationsBell
+              items={(() => {
+                const repoNameMap = new Map(allRepos.map((r) => [r.id, r.name]));
+                const notifs: NotificationItem[] = [];
+                for (const c of allCommits.slice(0, 10)) {
+                  const rn = repoNameMap.get(c.repoId);
+                  if (!rn) continue;
+                  notifs.push({
+                    id: `c-${c.id}`,
+                    kind: 'commit',
+                    title: `${c.authorName}: ${c.message}`,
+                    repoId: c.repoId,
+                    repoName: rn,
+                    targetTab: 'commits',
+                    createdAt: c.createdAt
+                  });
+                }
+                for (const s of allStars.slice(0, 8)) {
+                  const rn = repoNameMap.get(s.repoId);
+                  if (!rn) continue;
+                  notifs.push({
+                    id: `s-${s.id}`,
+                    kind: 'star',
+                    title: `${rn} yıldızlandı ★`,
+                    repoId: s.repoId,
+                    repoName: rn,
+                    targetTab: 'code',
+                    createdAt: s.createdAt
+                  });
+                }
+                for (const pr of repoPullRequests.slice(0, 6)) {
+                  const rn = repoNameMap.get(pr.repoId);
+                  if (!rn) continue;
+                  notifs.push({
+                    id: `pr-${pr.id}`,
+                    kind: 'pr',
+                    title: `PR (${pr.status}): ${pr.title}`,
+                    repoId: pr.repoId,
+                    repoName: rn,
+                    targetTab: 'prs',
+                    createdAt: pr.createdAt
+                  });
+                }
+                for (const iss of repoIssues.slice(0, 6)) {
+                  const rn = repoNameMap.get(iss.repoId);
+                  if (!rn) continue;
+                  notifs.push({
+                    id: `iss-${iss.id}`,
+                    kind: 'issue',
+                    title: `Issue (${iss.status}): ${iss.title}`,
+                    repoId: iss.repoId,
+                    repoName: rn,
+                    targetTab: 'issues',
+                    createdAt: iss.createdAt
+                  });
+                }
+                for (const rel of repoReleases.slice(0, 4)) {
+                  const rn = repoNameMap.get(rel.repoId);
+                  if (!rn) continue;
+                  notifs.push({
+                    id: `rel-${rel.id}`,
+                    kind: 'release',
+                    title: `Release ${rel.tagName}: ${rel.title}`,
+                    repoId: rel.repoId,
+                    repoName: rn,
+                    targetTab: 'releases',
+                    createdAt: rel.createdAt
+                  });
+                }
+                return notifs.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+              })()}
+              onSelect={(item) => {
+                setSection('repos');
+                setSelectedRepoId(item.repoId);
+                setRepoTab(item.targetTab);
+                setSelectedFileId(null);
+              }}
+            />
+
             <button
               type="button"
               onClick={() => {
@@ -2720,6 +2866,9 @@ export default function App() {
                   ['code', 'Code', Code2, null],
                   ['issues', 'Issues', CircleDot, repoIssues.filter((i) => i.status === 'open').length],
                   ['prs', 'Pull requests', GitPullRequest, repoPullRequests.filter((p) => p.status === 'open').length],
+                  ['actions', 'Actions', PlayCircle, null],
+                  ['projects', 'Projects', Kanban, null],
+                  ['wiki', 'Wiki', BookOpen, repoFiles.filter((f) => /^wiki\/.+\.md$/i.test(f.path)).length || null],
                   ['commits', 'Commits', GitCommitHorizontal, selectedRepoCommits.length],
                   ['releases', 'Releases', Tag, repoReleases.length],
                   ['insights', 'Insights', BarChart3, null],
@@ -3054,6 +3203,14 @@ export default function App() {
                   />
                 </div>
               )}
+
+              <ProfileAchievements
+                repoCount={allRepos.length}
+                starCount={allStars.length}
+                commitCount={allCommits.length}
+                snippetCount={allSnippets.length}
+                languageCount={new Set(allRepos.map((r) => r.language)).size}
+              />
             </aside>
 
             {/* Right Column: Overview OR Repositories / Stars */}
@@ -3971,6 +4128,10 @@ export default function App() {
                                 </div>
                               </div>
 
+                              <div className="pl-6">
+                                <EmojiReactionBar targetKey={`pr-${pr.id}`} />
+                              </div>
+
                               {isExpanded && (
                                 <CommitDiffView
                                   patch={pr.diffPatch}
@@ -4249,6 +4410,7 @@ export default function App() {
                                         </span>
                                       </button>
                                     </div>
+                                    <EmojiReactionBar targetKey={`issue-${issue.id}`} />
                                   </div>
                                 </div>
 
@@ -4469,6 +4631,52 @@ export default function App() {
               </div>
             )}
 
+            {repoTab === 'actions' && (
+              <RepoActionsView
+                repo={selectedRepo}
+                files={repoFiles}
+                onNotify={notify}
+              />
+            )}
+
+            {repoTab === 'projects' && (
+              <RepoProjectsView
+                repo={selectedRepo}
+                issues={repoIssues}
+                pullRequests={repoPullRequests}
+                onConvertDraftToIssue={async (title) => {
+                  const activeUser = await ensureSignedIn();
+                  if (!activeUser) return;
+                  setIssueDraft({
+                    title,
+                    body: `Projects panosundan dönüştürüldü (${selectedRepo.name}).`
+                  });
+                  setShowNewIssue(true);
+                }}
+                onJumpIssues={() => setRepoTab('issues')}
+                onJumpPrs={() => setRepoTab('prs')}
+                onNotify={notify}
+              />
+            )}
+
+            {repoTab === 'wiki' && (
+              <RepoWikiView
+                repo={selectedRepo}
+                files={repoFiles}
+                canEdit={isSelectedRepoOwner}
+                onCreateWikiPage={async (slug, content, commitMessage) => {
+                  await handleCreateFile({
+                    path: `wiki/${slug}.md`,
+                    language: 'Markdown',
+                    commitMessage,
+                    content
+                  });
+                }}
+                onSaveWikiPage={handleSaveFileEdit}
+                onDeleteWikiPage={handleDeleteFile}
+              />
+            )}
+
             {repoTab === 'insights' && (
               <RepoInsightsView
                 repo={selectedRepo}
@@ -4576,6 +4784,16 @@ export default function App() {
           className="hover:text-[var(--link)] hover:underline"
         >
           Kod Lab
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            playTap(520);
+            setShowShortcuts(true);
+          }}
+          className="hover:text-[var(--link)] hover:underline"
+        >
+          Kısayollar (?)
         </button>
       </footer>
 
@@ -4865,6 +5083,10 @@ export default function App() {
         payload={codeShotPayload}
         onClose={() => setCodeShotPayload(null)}
         onNotify={notify}
+      />
+      <ShortcutsHelpModal
+        open={showShortcuts}
+        onClose={() => setShowShortcuts(false)}
       />
 
       {toast && (
