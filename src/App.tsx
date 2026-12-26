@@ -19,6 +19,7 @@ import {
   ChevronDown,
   CircleDot,
   Code2,
+  Copy,
   Download,
   DownloadCloud,
   ExternalLink,
@@ -35,6 +36,7 @@ import {
   LogOut,
   MapPin,
   Maximize2,
+  Menu,
   MessageSquare,
   Minimize2,
   Moon,
@@ -53,6 +55,7 @@ import {
   Volume2,
   VolumeX,
   Wrench,
+  X,
   XCircle
 } from 'lucide-react';
 import {
@@ -229,6 +232,8 @@ export default function App() {
   const [showUploadView, setShowUploadView] = useState(false);
   const [profileTab, setProfileTab] = useState<'overview' | 'repositories' | 'stars'>('overview');
   const [showCreateMenu, setShowCreateMenu] = useState(false);
+  const [showSideDrawer, setShowSideDrawer] = useState(false);
+  const [drawerFilter, setDrawerFilter] = useState('');
   const [mergingPrId, setMergingPrId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [forking, setForking] = useState(false);
@@ -2242,8 +2247,21 @@ export default function App() {
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--header-bg)]">
         {/* Global Top Row */}
         <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-5 lg:px-6 h-14">
-          {/* Left: GitHub-style Mark + Context Breadcrumb */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          {/* Left: GitHub Hamburger Drawer Trigger + Mark + Context Breadcrumb */}
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                playTap(520);
+                setShowSideDrawer(true);
+              }}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--fg)] hover:border-[var(--border-strong)]"
+              aria-label="Navigasyon menüsünü aç"
+              title="Menü"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -3338,9 +3356,11 @@ export default function App() {
                   />
                 ) : selectedFile ? (
                   <CodeViewer
+                    repoName={selectedRepo.name}
                     file={selectedFile}
                     canEdit={isSelectedRepoOwner}
                     onBack={() => setSelectedFileId(null)}
+                    onNavigateDir={(dir) => setRepoDir(dir)}
                     onSaveEdit={handleSaveFileEdit}
                     onDeleteFile={handleDeleteFile}
                     onRunInLab={openInPlayground}
@@ -3504,36 +3524,13 @@ export default function App() {
             )}
 
             {repoTab === 'prs' && (
-              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden animate-spring">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5">
-                  <div className="flex items-center gap-1.5 text-xs">
-                    {(
-                      [
-                        ['open', 'Açık'],
-                        ['merged', 'Birleşti'],
-                        ['closed', 'Kapalı']
-                      ] as const
-                    ).map(([st, label]) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => {
-                          playTap(500);
-                          setPrFilter(st);
-                        }}
-                        className="btn-spring rounded-lg px-2.5 py-1 font-medium"
-                        style={{
-                          backgroundColor:
-                            prFilter === st ? 'var(--surface)' : 'transparent',
-                          color: prFilter === st ? 'var(--fg)' : 'var(--muted)'
-                        }}
-                      >
-                        {label} (
-                        {repoPullRequests.filter((p) => p.status === st).length})
-                      </button>
-                    ))}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                    <span className="mono rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1">
+                      is:pr is:{prFilter}
+                    </span>
                   </div>
-
                   <button
                     type="button"
                     onClick={async () => {
@@ -3541,276 +3538,337 @@ export default function App() {
                       const activeUser = await ensureSignedIn();
                       if (activeUser) setShowNewPr(true);
                     }}
-                    className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)]"
+                    className="gh-btn-green h-8 px-3"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    <span>Yeni PR</span>
+                    <span>New pull request</span>
                   </button>
                 </div>
 
-                {repoPullRequests.filter((p) => p.status === prFilter).length ===
-                0 ? (
-                  <div className="p-8 text-center text-xs text-[var(--muted)] space-y-2">
-                    <p>
-                      {prFilter === 'open'
-                        ? 'Şu an açık Pull Request yok.'
-                        : prFilter === 'merged'
-                          ? 'Henüz birleştirilmiş Pull Request yok.'
-                          : 'Kapatılmış Pull Request yok.'}
-                    </p>
-                    {prFilter === 'open' && (
+                <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] overflow-hidden">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5">
+                    <div className="flex flex-wrap items-center gap-4 text-xs">
                       <button
                         type="button"
-                        onClick={async () => {
-                          const activeUser = await ensureSignedIn();
-                          if (activeUser) setShowNewPr(true);
+                        onClick={() => {
+                          playTap(500);
+                          setPrFilter('open');
                         }}
-                        className="btn-spring rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)]"
+                        className="inline-flex items-center gap-1.5 font-semibold"
+                        style={{ color: prFilter === 'open' ? 'var(--fg)' : 'var(--muted)' }}
                       >
-                        + İlk PR’ı Aç
+                        <GitPullRequest className="h-3.5 w-3.5 text-[#3FB950]" />
+                        <span>
+                          {repoPullRequests.filter((p) => p.status === 'open').length} Open
+                        </span>
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTap(500);
+                          setPrFilter('merged');
+                        }}
+                        className="inline-flex items-center gap-1.5 font-semibold"
+                        style={{ color: prFilter === 'merged' ? 'var(--fg)' : 'var(--muted)' }}
+                      >
+                        <GitMerge className="h-3.5 w-3.5 text-[#A371F7]" />
+                        <span>
+                          {repoPullRequests.filter((p) => p.status === 'merged').length} Merged
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTap(500);
+                          setPrFilter('closed');
+                        }}
+                        className="inline-flex items-center gap-1.5 font-semibold"
+                        style={{ color: prFilter === 'closed' ? 'var(--fg)' : 'var(--muted)' }}
+                      >
+                        <XCircle className="h-3.5 w-3.5 text-[var(--danger)]" />
+                        <span>
+                          {repoPullRequests.filter((p) => p.status === 'closed').length} Closed
+                        </span>
+                      </button>
+                    </div>
                   </div>
-                ) : (
-                  <div className="divide-y divide-[var(--border)]">
-                    {repoPullRequests
-                      .filter((p) => p.status === prFilter)
-                      .map((pr) => {
-                        const isExpanded = expandedPrId === pr.id;
-                        const canManage = Boolean(
-                          user &&
-                            (user.uid === pr.ownerId ||
-                              user.uid === pr.repoOwnerId)
-                        );
-                        return (
-                          <div key={pr.id} className="p-4 space-y-3">
-                            <div className="flex items-start justify-between gap-3">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  playTap(520);
-                                  setExpandedPrId((prev) =>
-                                    prev === pr.id ? null : pr.id
-                                  );
-                                }}
-                                className="flex-1 min-w-0 text-left space-y-1.5"
-                              >
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {pr.status === 'merged' ? (
-                                    <GitMerge className="h-4 w-4 text-[var(--link)] shrink-0" />
-                                  ) : pr.status === 'closed' ? (
-                                    <XCircle className="h-4 w-4 text-[var(--danger)] shrink-0" />
-                                  ) : (
-                                    <GitPullRequest className="h-4 w-4 text-[var(--accent)] shrink-0" />
-                                  )}
-                                  <span className="text-sm font-semibold text-[var(--fg)]">
-                                    {pr.title}
-                                  </span>
-                                </div>
 
-                                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                                  <span className="mono rounded-md bg-[var(--bg)] border border-[var(--border)] px-1.5 py-0.5 text-[var(--link)]">
-                                    {pr.sourceBranch}
-                                  </span>
-                                  <span className="text-[var(--muted)]">→</span>
-                                  <span className="mono rounded-md bg-[var(--bg)] border border-[var(--border)] px-1.5 py-0.5 text-[var(--fg)]">
-                                    {pr.targetBranch}
-                                  </span>
-                                  <span className="mono text-[var(--muted)]">
-                                    · {pr.filePath}
-                                  </span>
-                                  <span className="mono text-[var(--accent)]">
-                                    +{pr.additions}
-                                  </span>
-                                  <span className="mono text-[var(--danger)]">
-                                    -{pr.deletions}
-                                  </span>
-                                </div>
-
-                                {pr.description && (
-                                  <p className="text-xs text-[var(--muted)] m-0">
-                                    {pr.description}
-                                  </p>
-                                )}
-
-                                <div className="text-[11px] text-[var(--muted)]">
-                                  {pr.authorName} ·{' '}
-                                  {formatRelativeTimeTr(pr.createdAt)} ·{' '}
-                                  <span className="text-[var(--link)]">
-                                    {isExpanded
-                                      ? 'Diff’i gizle'
-                                      : 'Diff’i incele'}
-                                  </span>
-                                </div>
-                              </button>
-
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                {pr.status === 'open' && isSelectedRepoOwner && (
-                                  <button
-                                    type="button"
-                                    disabled={mergingPrId === pr.id}
-                                    onClick={() => handleMergePullRequest(pr)}
-                                    className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] disabled:opacity-60"
-                                  >
-                                    <GitMerge className="h-3.5 w-3.5" />
-                                    <span>
-                                      {mergingPrId === pr.id
-                                        ? 'Birleşiyor...'
-                                        : 'Merge'}
-                                    </span>
-                                  </button>
-                                )}
-                                {pr.status !== 'merged' && canManage && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleClosePullRequest(pr)}
-                                    className="btn-spring rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs text-[var(--muted)] hover:text-[var(--fg)]"
-                                  >
-                                    {pr.status === 'open' ? 'Kapat' : 'Aç'}
-                                  </button>
-                                )}
-                                {canManage && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeletePullRequest(pr)}
-                                    className="btn-spring inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--danger)]"
-                                    aria-label="PR sil"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-
-                            {isExpanded && (
-                              <CommitDiffView
-                                patch={pr.diffPatch}
-                                filePath={pr.filePath}
-                                additions={pr.additions}
-                                deletions={pr.deletions}
-                              />
-                            )}
-                          </div>
-                        );
-                      })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {repoTab === 'commits' && (
-              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 space-y-4">
-                <div className="flex items-center justify-between text-xs text-[var(--muted)]">
-                  <span>Commit Geçmişi</span>
-                  <span>Diff için commite dokun</span>
-                </div>
-                {selectedRepoCommits.length === 0 ? (
-                  <p className="text-center text-xs text-[var(--muted)] py-6">
-                    Henüz commit kaydı yok.
-                  </p>
-                ) : (
-                  <ol className="relative border-l-2 border-[var(--border)] ml-2.5 space-y-5">
-                    {selectedRepoCommits.map((c, idx) => {
-                      const isExpanded = expandedCommitId === c.id;
-                      return (
-                        <li
-                          key={c.id}
-                          className="pl-5 relative animate-spring"
-                          style={{ animationDelay: `${idx * 45}ms` }}
+                  {repoPullRequests.filter((p) => p.status === prFilter).length === 0 ? (
+                    <div className="p-10 text-center text-xs text-[var(--muted)] space-y-2.5">
+                      <GitPullRequest className="mx-auto h-7 w-7 opacity-60" />
+                      <p className="m-0 text-sm font-semibold text-[var(--fg)]">
+                        {prFilter === 'open'
+                          ? 'Şu an açık Pull Request yok'
+                          : prFilter === 'merged'
+                            ? 'Henüz birleştirilmiş Pull Request yok'
+                            : 'Kapatılmış Pull Request yok'}
+                      </p>
+                      {prFilter === 'open' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const activeUser = await ensureSignedIn();
+                            if (activeUser) setShowNewPr(true);
+                          }}
+                          className="gh-btn-green h-8 px-3.5"
                         >
-                          <span
-                            className={`absolute -left-[9px] top-1.5 h-4 w-4 rounded-full border-2 border-[var(--surface)] bg-[var(--accent)] ${
-                              idx === 0 ? 'commit-node-latest' : ''
-                            }`}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playTap(520);
-                              setExpandedCommitId((prev) =>
-                                prev === c.id ? null : c.id
-                              );
-                            }}
-                            className="w-full text-left flex flex-wrap items-start justify-between gap-2 rounded-xl p-1.5 -m-1.5 hover:bg-[var(--surface-2)]/60 transition-colors"
-                          >
-                            <div className="min-w-0 space-y-1">
-                              <p className="text-sm font-semibold text-[var(--fg)] m-0">
-                                {c.message}
-                              </p>
-                              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-                                <span>{c.authorName}</span>
-                                <span>·</span>
-                                <span className="mono text-[11px]">{c.filePath}</span>
-                                <span>·</span>
-                                <span>{formatRelativeTimeTr(c.createdAt)}</span>
+                          New pull request
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[var(--border)]">
+                      {repoPullRequests
+                        .filter((p) => p.status === prFilter)
+                        .map((pr) => {
+                          const isExpanded = expandedPrId === pr.id;
+                          const canManage = Boolean(
+                            user &&
+                              (user.uid === pr.ownerId ||
+                                user.uid === pr.repoOwnerId)
+                          );
+                          return (
+                            <div key={pr.id} className="px-4 py-3 hover:bg-[var(--surface-2)]/40 space-y-3">
+                              <div className="flex items-start justify-between gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playTap(520);
+                                    setExpandedPrId((prev) =>
+                                      prev === pr.id ? null : pr.id
+                                    );
+                                  }}
+                                  className="flex-1 min-w-0 text-left space-y-1"
+                                >
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    {pr.status === 'merged' ? (
+                                      <GitMerge className="h-4 w-4 text-[#A371F7] shrink-0" />
+                                    ) : pr.status === 'closed' ? (
+                                      <XCircle className="h-4 w-4 text-[var(--danger)] shrink-0" />
+                                    ) : (
+                                      <GitPullRequest className="h-4 w-4 text-[#3FB950] shrink-0" />
+                                    )}
+                                    <span className="text-sm font-semibold text-[var(--fg)] hover:text-[var(--link)]">
+                                      {pr.title}
+                                    </span>
+                                    <span className="mono rounded-md bg-[var(--surface-2)] border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--link)]">
+                                      {pr.sourceBranch} → {pr.targetBranch}
+                                    </span>
+                                  </div>
+
+                                  {pr.description && (
+                                    <p className="text-xs text-[var(--muted)] m-0 pl-6">
+                                      {pr.description}
+                                    </p>
+                                  )}
+
+                                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted)] pl-6">
+                                    <span>
+                                      opened {formatRelativeTimeTr(pr.createdAt)} by{' '}
+                                      <strong className="text-[var(--fg)]/80">{pr.authorName}</strong>
+                                    </span>
+                                    <span>·</span>
+                                    <span className="mono">{pr.filePath}</span>
+                                    <span className="mono text-[#3FB950]">+{pr.additions}</span>
+                                    <span className="mono text-[var(--danger)]">-{pr.deletions}</span>
+                                    <span>·</span>
+                                    <span className="text-[var(--link)] hover:underline">
+                                      {isExpanded ? 'Hide diff' : 'Files changed'}
+                                    </span>
+                                  </div>
+                                </button>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {pr.status === 'open' && isSelectedRepoOwner && (
+                                    <button
+                                      type="button"
+                                      disabled={mergingPrId === pr.id}
+                                      onClick={() => handleMergePullRequest(pr)}
+                                      className="gh-btn-green h-7 px-2.5 disabled:opacity-60"
+                                    >
+                                      <GitMerge className="h-3.5 w-3.5" />
+                                      <span>
+                                        {mergingPrId === pr.id ? 'Merging...' : 'Merge pull request'}
+                                      </span>
+                                    </button>
+                                  )}
+                                  {pr.status !== 'merged' && canManage && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleClosePullRequest(pr)}
+                                      className="gh-btn h-7 px-2.5"
+                                    >
+                                      {pr.status === 'open' ? 'Close' : 'Reopen'}
+                                    </button>
+                                  )}
+                                  {canManage && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeletePullRequest(pr)}
+                                      className="gh-btn h-7 w-7 text-[var(--danger)]"
+                                      aria-label="PR sil"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                </div>
                               </div>
-                            </div>
 
-                            <div className="flex items-center gap-1.5 mono text-[11px] shrink-0">
-                              <span className="rounded-md bg-[var(--accent)]/15 px-1.5 py-0.5 text-[var(--accent)]">
-                                +{c.additions}
-                              </span>
-                              {c.deletions > 0 && (
-                                <span className="rounded-md bg-[var(--danger)]/15 px-1.5 py-0.5 text-[var(--danger)]">
-                                  -{c.deletions}
-                                </span>
+                              {isExpanded && (
+                                <CommitDiffView
+                                  patch={pr.diffPatch}
+                                  filePath={pr.filePath}
+                                  additions={pr.additions}
+                                  deletions={pr.deletions}
+                                />
                               )}
-                              <span className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--muted)]">
-                                {c.sha}
-                              </span>
                             </div>
-                          </button>
-
-                          {isExpanded && (
-                            <CommitDiffView
-                              patch={c.diffPatch}
-                              filePath={c.filePath}
-                              additions={c.additions}
-                              deletions={c.deletions}
-                            />
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ol>
-                )}
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
+
+            {repoTab === 'commits' && (() => {
+              const grouped = new Map<string, CommitEntry[]>();
+              for (const c of selectedRepoCommits) {
+                const d = new Date(c.createdAt);
+                const dayLabel = Number.isNaN(d.getTime())
+                  ? 'Tarih bilinmiyor'
+                  : d.toLocaleDateString('tr-TR', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric'
+                    });
+                const list = grouped.get(dayLabel) || [];
+                list.push(c);
+                grouped.set(dayLabel, list);
+              }
+              const groups = Array.from(grouped.entries());
+
+              return (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 mono text-xs font-semibold text-[var(--fg)]">
+                      <GitBranch className="h-3.5 w-3.5 text-[var(--muted)]" />
+                      <span>{selectedRepo.defaultBranch || 'main'}</span>
+                    </span>
+                    <span className="text-xs text-[var(--muted)]">
+                      {selectedRepoCommits.length} commits · Diff için satıra tıkla
+                    </span>
+                  </div>
+
+                  {groups.length === 0 ? (
+                    <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] p-8 text-center text-xs text-[var(--muted)]">
+                      Henüz commit kaydı yok.
+                    </div>
+                  ) : (
+                    <div className="space-y-5">
+                      {groups.map(([dayLabel, dayCommits]) => (
+                        <div key={dayLabel} className="space-y-2">
+                          <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
+                            <GitCommitHorizontal className="h-4 w-4 shrink-0" />
+                            <span>Commits on {dayLabel}</span>
+                          </div>
+
+                          <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] divide-y divide-[var(--border)] overflow-hidden">
+                            {dayCommits.map((c) => {
+                              const isExpanded = expandedCommitId === c.id;
+                              return (
+                                <div key={c.id} className="px-4 py-3 hover:bg-[var(--surface-2)]/40 space-y-2.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        playTap(520);
+                                        setExpandedCommitId((prev) =>
+                                          prev === c.id ? null : c.id
+                                        );
+                                      }}
+                                      className="flex-1 min-w-0 text-left space-y-1"
+                                    >
+                                      <p className="m-0 text-sm font-semibold text-[var(--fg)] hover:text-[var(--link)] truncate">
+                                        {c.message}
+                                      </p>
+                                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--muted)]">
+                                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[var(--surface-2)] border border-[var(--border)] text-[9px] font-bold text-[var(--fg)]">
+                                          {c.authorName.charAt(0).toUpperCase()}
+                                        </span>
+                                        <strong className="font-medium text-[var(--fg)]/85">
+                                          {c.authorName}
+                                        </strong>
+                                        <span>committed {formatRelativeTimeTr(c.createdAt)}</span>
+                                        <span>·</span>
+                                        <span className="mono text-[11px] truncate">{c.filePath}</span>
+                                        <span className="mono text-[11px] text-[#3FB950]">+{c.additions}</span>
+                                        {c.deletions > 0 && (
+                                          <span className="mono text-[11px] text-[var(--danger)]">
+                                            -{c.deletions}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </button>
+
+                                    {/* GitHub Segmented Copy + SHA Pill */}
+                                    <div className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--gh-btn-bg)] divide-x divide-[var(--border)] overflow-hidden shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          playTap(580);
+                                          navigator.clipboard
+                                            ?.writeText(c.sha)
+                                            .then(() => notify(`SHA kopyalandı: ${c.sha}`))
+                                            .catch(() => {});
+                                        }}
+                                        className="inline-flex h-7 w-7 items-center justify-center text-[var(--muted)] hover:bg-[var(--gh-btn-hover)] hover:text-[var(--fg)]"
+                                        title="Commit SHA kopyala"
+                                        aria-label="Commit SHA kopyala"
+                                      >
+                                        <Copy className="h-3 w-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          playTap(520);
+                                          setExpandedCommitId((prev) =>
+                                            prev === c.id ? null : c.id
+                                          );
+                                        }}
+                                        className="h-7 px-2.5 mono text-[11px] font-semibold text-[var(--link)] hover:bg-[var(--gh-btn-hover)]"
+                                      >
+                                        {c.sha}
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {isExpanded && (
+                                    <CommitDiffView
+                                      patch={c.diffPatch}
+                                      filePath={c.filePath}
+                                      additions={c.additions}
+                                      deletions={c.deletions}
+                                    />
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {repoTab === 'issues' && (
-              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5">
-                  <div className="flex items-center gap-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setIssueFilter('open')}
-                      className="inline-flex items-center gap-1 font-semibold"
-                      style={{
-                        color:
-                          issueFilter === 'open' ? 'var(--fg)' : 'var(--muted)'
-                      }}
-                    >
-                      <CircleDot className="h-3.5 w-3.5 text-[var(--accent)]" />
-                      <span>
-                        Açık ({repoIssues.filter((i) => i.status === 'open').length})
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIssueFilter('closed')}
-                      className="inline-flex items-center gap-1 font-semibold"
-                      style={{
-                        color:
-                          issueFilter === 'closed' ? 'var(--fg)' : 'var(--muted)'
-                      }}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--link)]" />
-                      <span>
-                        Kapalı ({repoIssues.filter((i) => i.status === 'closed').length})
-                      </span>
-                    </button>
-                  </div>
-
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="mono rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs text-[var(--muted)]">
+                    is:issue is:{issueFilter}
+                  </span>
                   <button
                     type="button"
                     onClick={async () => {
@@ -3818,184 +3876,225 @@ export default function App() {
                       const activeUser = await ensureSignedIn();
                       if (activeUser) setShowNewIssue(true);
                     }}
-                    className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)]"
+                    className="gh-btn-green h-8 px-3"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    <span>Issue Aç</span>
+                    <span>New issue</span>
                   </button>
                 </div>
 
-                {repoIssues.filter((i) => i.status === issueFilter).length === 0 ? (
-                  <div className="p-8 text-center text-xs text-[var(--muted)]">
-                    {issueFilter === 'open'
-                      ? 'Açık issue yok. Yeni bir görev veya fikir ekleyebilirsin.'
-                      : 'Henüz kapatılmış issue yok.'}
+                <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] overflow-hidden">
+                  <div className="flex flex-wrap items-center gap-4 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setIssueFilter('open')}
+                      className="inline-flex items-center gap-1.5 font-semibold"
+                      style={{
+                        color: issueFilter === 'open' ? 'var(--fg)' : 'var(--muted)'
+                      }}
+                    >
+                      <CircleDot className="h-3.5 w-3.5 text-[#3FB950]" />
+                      <span>
+                        {repoIssues.filter((i) => i.status === 'open').length} Open
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIssueFilter('closed')}
+                      className="inline-flex items-center gap-1.5 font-semibold"
+                      style={{
+                        color: issueFilter === 'closed' ? 'var(--fg)' : 'var(--muted)'
+                      }}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[#A371F7]" />
+                      <span>
+                        {repoIssues.filter((i) => i.status === 'closed').length} Closed
+                      </span>
+                    </button>
                   </div>
-                ) : (
-                  <div className="divide-y divide-[var(--border)]">
-                    {repoIssues
-                      .filter((i) => i.status === issueFilter)
-                      .map((issue) => {
-                        const labelMeta =
-                          ISSUE_LABEL_META[issue.label] ||
-                          ISSUE_LABEL_META.ozellik;
-                        const canToggle = Boolean(
-                          user &&
-                            (user.uid === issue.ownerId ||
-                              user.uid === issue.repoOwnerId)
-                        );
-                        const issueComments = repoComments.filter(
-                          (cm) => cm.issueId === issue.id
-                        );
-                        const isOpenThread = expandedIssueId === issue.id;
-                        return (
-                          <div key={issue.id} className="px-4 py-3.5 space-y-3">
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="space-y-1 min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-sm font-semibold text-[var(--fg)]">
-                                    {issue.title}
-                                  </span>
-                                  <span
-                                    className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
-                                    style={{
-                                      backgroundColor: labelMeta.bg,
-                                      color: labelMeta.fg
-                                    }}
-                                  >
-                                    {labelMeta.text}
-                                  </span>
+
+                  {repoIssues.filter((i) => i.status === issueFilter).length === 0 ? (
+                    <div className="p-10 text-center text-xs text-[var(--muted)] space-y-2">
+                      <CircleDot className="mx-auto h-7 w-7 opacity-60" />
+                      <p className="m-0 text-sm font-semibold text-[var(--fg)]">
+                        {issueFilter === 'open'
+                          ? 'Açık issue bulunamadı'
+                          : 'Kapatılmış issue yok'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[var(--border)]">
+                      {repoIssues
+                        .filter((i) => i.status === issueFilter)
+                        .map((issue) => {
+                          const labelMeta =
+                            ISSUE_LABEL_META[issue.label] ||
+                            ISSUE_LABEL_META.ozellik;
+                          const canToggle = Boolean(
+                            user &&
+                              (user.uid === issue.ownerId ||
+                                user.uid === issue.repoOwnerId)
+                          );
+                          const issueComments = repoComments.filter(
+                            (cm) => cm.issueId === issue.id
+                          );
+                          const isOpenThread = expandedIssueId === issue.id;
+                          return (
+                            <div key={issue.id} className="px-4 py-3 hover:bg-[var(--surface-2)]/40 space-y-3">
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                                  {issue.status === 'open' ? (
+                                    <CircleDot className="h-4 w-4 text-[#3FB950] shrink-0 mt-0.5" />
+                                  ) : (
+                                    <CheckCircle2 className="h-4 w-4 text-[#A371F7] shrink-0 mt-0.5" />
+                                  )}
+                                  <div className="space-y-1 min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="text-sm font-semibold text-[var(--fg)]">
+                                        {issue.title}
+                                      </span>
+                                      <span
+                                        className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                                        style={{
+                                          backgroundColor: labelMeta.bg,
+                                          color: labelMeta.fg
+                                        }}
+                                      >
+                                        {labelMeta.text}
+                                      </span>
+                                    </div>
+                                    {issue.body && (
+                                      <p className="text-xs text-[var(--muted)] leading-relaxed m-0">
+                                        {issue.body}
+                                      </p>
+                                    )}
+                                    <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-[var(--muted)] pt-0.5">
+                                      <span>
+                                        opened {formatRelativeTimeTr(issue.createdAt)} by{' '}
+                                        <strong className="text-[var(--fg)]/80">{issue.authorName}</strong>
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          playTap(520);
+                                          setExpandedIssueId((prev) =>
+                                            prev === issue.id ? null : issue.id
+                                          );
+                                          setCommentDraft('');
+                                        }}
+                                        className="inline-flex items-center gap-1 font-medium text-[var(--link)] hover:underline"
+                                      >
+                                        <MessageSquare className="h-3 w-3" />
+                                        <span>
+                                          {isOpenThread
+                                            ? 'Yorumları gizle'
+                                            : `${issueComments.length} yorum`}
+                                        </span>
+                                      </button>
+                                    </div>
+                                  </div>
                                 </div>
-                                {issue.body && (
-                                  <p className="text-xs text-[var(--muted)] leading-relaxed m-0">
-                                    {issue.body}
-                                  </p>
-                                )}
-                                <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-[var(--muted)] pt-0.5">
-                                  <span>
-                                    {issue.authorName} ·{' '}
-                                    {formatRelativeTimeTr(issue.createdAt)}
-                                  </span>
+
+                                {canToggle && (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      playTap(520);
-                                      setExpandedIssueId((prev) =>
-                                        prev === issue.id ? null : issue.id
-                                      );
-                                      setCommentDraft('');
-                                    }}
-                                    className="inline-flex items-center gap-1 font-semibold text-[var(--link)] hover:underline"
+                                    onClick={() => handleToggleIssueStatus(issue)}
+                                    className="gh-btn h-7 px-2.5 shrink-0"
                                   >
-                                    <MessageSquare className="h-3 w-3" />
-                                    <span>
-                                      {isOpenThread
-                                        ? 'Yorumları Gizle'
-                                        : `Yorumlar (${issueComments.length})`}
-                                    </span>
+                                    {issue.status === 'open' ? 'Close' : 'Reopen'}
                                   </button>
-                                </div>
+                                )}
                               </div>
 
-                              {canToggle && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleIssueStatus(issue)}
-                                  className="btn-spring shrink-0 min-h-[34px] rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs font-medium text-[var(--fg)]"
-                                >
-                                  {issue.status === 'open' ? 'Kapat' : 'Yeniden Aç'}
-                                </button>
+                              {isOpenThread && (
+                                <div className="ml-6 rounded-md border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2.5">
+                                  {issueComments.length === 0 ? (
+                                    <p className="text-xs text-[var(--muted)] m-0">
+                                      Henüz yorum yok. İlk yanıtı yaz!
+                                    </p>
+                                  ) : (
+                                    <div className="space-y-2">
+                                      {issueComments.map((cm) => {
+                                        const canDelComment = Boolean(
+                                          user &&
+                                            (user.uid === cm.ownerId ||
+                                              user.uid === cm.repoOwnerId)
+                                        );
+                                        return (
+                                          <div
+                                            key={cm.id}
+                                            className="rounded-md border border-[var(--border)] bg-[var(--bg)] overflow-hidden text-xs"
+                                          >
+                                            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-[11px] text-[var(--muted)]">
+                                              <span>
+                                                <strong className="text-[var(--fg)]">
+                                                  {cm.authorName}
+                                                </strong>{' '}
+                                                commented {formatRelativeTimeTr(cm.createdAt)}
+                                              </span>
+                                              {canDelComment && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleDeleteIssueComment(cm)
+                                                  }
+                                                  className="text-[var(--danger)] hover:underline"
+                                                >
+                                                  Sil
+                                                </button>
+                                              )}
+                                            </div>
+                                            <p className="p-3 text-xs text-[var(--fg)] leading-relaxed m-0 whitespace-pre-wrap">
+                                              {cm.body}
+                                            </p>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+
+                                  <form
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      handleAddIssueComment(issue);
+                                    }}
+                                    className="flex items-center gap-2 pt-1"
+                                  >
+                                    <input
+                                      type="text"
+                                      maxLength={2000}
+                                      value={commentDraft}
+                                      onChange={(e) =>
+                                        setCommentDraft(e.target.value)
+                                      }
+                                      placeholder="Leave a comment..."
+                                      className="flex-1 min-w-0 h-8 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--fg)] outline-none focus:border-[var(--link)]"
+                                    />
+                                    <button
+                                      type="submit"
+                                      className="gh-btn-green h-8 px-3 shrink-0"
+                                    >
+                                      <Send className="h-3 w-3" />
+                                      <span>Comment</span>
+                                    </button>
+                                  </form>
+                                </div>
                               )}
                             </div>
-
-                            {isOpenThread && (
-                              <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg)] p-3 space-y-2.5 animate-spring">
-                                {issueComments.length === 0 ? (
-                                  <p className="text-xs text-[var(--muted)] m-0">
-                                    Henüz yorum yok. İlk yanıtı yaz!
-                                  </p>
-                                ) : (
-                                  <div className="space-y-2">
-                                    {issueComments.map((cm) => {
-                                      const canDelComment = Boolean(
-                                        user &&
-                                          (user.uid === cm.ownerId ||
-                                            user.uid === cm.repoOwnerId)
-                                      );
-                                      return (
-                                        <div
-                                          key={cm.id}
-                                          className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs space-y-1"
-                                        >
-                                          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
-                                            <span>
-                                              <strong className="text-[var(--fg)]">
-                                                {cm.authorName}
-                                              </strong>{' '}
-                                              · {formatRelativeTimeTr(cm.createdAt)}
-                                            </span>
-                                            {canDelComment && (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  handleDeleteIssueComment(cm)
-                                                }
-                                                className="text-[var(--danger)] hover:underline"
-                                              >
-                                                Sil
-                                              </button>
-                                            )}
-                                          </div>
-                                          <p className="text-xs text-[var(--fg)] leading-relaxed m-0 whitespace-pre-wrap">
-                                            {cm.body}
-                                          </p>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-
-                                <form
-                                  onSubmit={(e) => {
-                                    e.preventDefault();
-                                    handleAddIssueComment(issue);
-                                  }}
-                                  className="flex items-center gap-2 pt-1"
-                                >
-                                  <input
-                                    type="text"
-                                    maxLength={2000}
-                                    value={commentDraft}
-                                    onChange={(e) =>
-                                      setCommentDraft(e.target.value)
-                                    }
-                                    placeholder="Yorum yaz..."
-                                    className="flex-1 min-w-0 min-h-[38px] rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--fg)] outline-none focus:border-[var(--link)]"
-                                  />
-                                  <button
-                                    type="submit"
-                                    className="btn-spring inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)]"
-                                  >
-                                    <Send className="h-3.5 w-3.5" />
-                                    <span>Gönder</span>
-                                  </button>
-                                </form>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                  </div>
-                )}
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
             {repoTab === 'releases' && (
-              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-                <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5">
-                  <span className="text-xs font-medium text-[var(--muted)]">
-                    Sürümler ({repoReleases.length})
-                  </span>
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="m-0 text-base font-semibold text-[var(--fg)]">
+                    Releases ({repoReleases.length})
+                  </h2>
                   {isSelectedRepoOwner && (
                     <button
                       type="button"
@@ -4003,58 +4102,63 @@ export default function App() {
                         playTap(580);
                         setShowNewRelease(true);
                       }}
-                      className="btn-spring inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1 text-xs font-semibold text-[var(--accent-fg)]"
+                      className="gh-btn-green h-8 px-3"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      <span>Yeni Sürüm</span>
+                      <span>Draft a new release</span>
                     </button>
                   )}
                 </div>
 
                 {repoReleases.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-[var(--muted)] space-y-2">
-                    <p>Bu repo için henüz sürüm yayınlanmadı.</p>
+                  <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] p-10 text-center text-xs text-[var(--muted)] space-y-2.5">
+                    <Tag className="mx-auto h-7 w-7 opacity-60" />
+                    <p className="m-0 text-sm font-semibold text-[var(--fg)]">
+                      There aren’t any releases here
+                    </p>
                     {isSelectedRepoOwner && (
                       <button
                         type="button"
                         onClick={() => setShowNewRelease(true)}
-                        className="btn-spring rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)]"
+                        className="gh-btn-green h-8 px-3.5"
                       >
-                        + v1.0.0 Yayınla
+                        Create a new release
                       </button>
                     )}
                   </div>
                 ) : (
-                  <div className="divide-y divide-[var(--border)]">
+                  <div className="space-y-4">
                     {repoReleases.map((rel, idx) => (
                       <article
                         key={rel.id}
-                        className="p-4 sm:p-5 space-y-3 animate-spring"
-                        style={{ animationDelay: `${idx * 45}ms` }}
+                        className="rounded-md border border-[var(--border)] bg-[var(--bg)] overflow-hidden"
                       >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="mono inline-flex items-center gap-1 rounded-full border border-[var(--accent)]/40 bg-[var(--accent)]/15 px-2.5 py-0.5 text-xs font-bold text-[var(--accent)]">
-                                <Tag className="h-3 w-3" />
-                                {rel.tagName}
-                              </span>
+                              <h3 className="m-0 text-lg font-bold text-[var(--link)]">
+                                {rel.title}
+                              </h3>
                               {idx === 0 && !rel.prerelease && (
-                                <span className="rounded-full bg-[var(--link)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--link)]">
-                                  En Güncel
+                                <span className="rounded-full border border-[#3FB950] px-2 py-0.5 text-[11px] font-semibold text-[#3FB950]">
+                                  Latest
                                 </span>
                               )}
                               {rel.prerelease && (
-                                <span className="rounded-full bg-[var(--star)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--star)]">
-                                  Ön Sürüm
+                                <span className="rounded-full border border-[var(--star)] px-2 py-0.5 text-[11px] font-semibold text-[var(--star)]">
+                                  Pre-release
                                 </span>
                               )}
                             </div>
-                            <h3 className="text-base font-bold text-[var(--fg)] m-0">
-                              {rel.title}
-                            </h3>
-                            <div className="text-[11px] text-[var(--muted)]">
-                              {rel.authorName} · {formatRelativeTimeTr(rel.createdAt)}
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                              <span className="mono inline-flex items-center gap-1 text-[var(--fg)]">
+                                <Tag className="h-3 w-3 text-[var(--muted)]" />
+                                {rel.tagName}
+                              </span>
+                              <span>·</span>
+                              <span>
+                                {rel.authorName} released this {formatRelativeTimeTr(rel.createdAt)}
+                              </span>
                             </div>
                           </div>
 
@@ -4062,7 +4166,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => handleDeleteRelease(rel)}
-                              className="btn-spring inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg)] text-[var(--danger)]"
+                              className="gh-btn h-7 w-7 text-[var(--danger)]"
                               aria-label="Sürümü sil"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -4070,11 +4174,37 @@ export default function App() {
                           )}
                         </div>
 
-                        {rel.notes && (
-                          <div className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3.5">
-                            <MarkdownView content={rel.notes} />
+                        <div className="p-4 sm:p-5 space-y-4">
+                          {rel.notes && <MarkdownView content={rel.notes} />}
+
+                          {/* Authentic GitHub Release Assets Box */}
+                          <div className="rounded-md border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+                            <div className="border-b border-[var(--border)] bg-[var(--surface-2)] px-3 py-1.5 text-xs font-semibold text-[var(--fg)]">
+                              Assets
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playCommitSuccess();
+                                downloadRepoAsZip(
+                                  `${selectedRepo.name}-${rel.tagName}`,
+                                  selectedRepo.readme,
+                                  repoFiles
+                                );
+                                notify(`${selectedRepo.name}-${rel.tagName}.zip indirildi!`);
+                              }}
+                              className="w-full flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-[var(--surface-2)]/60"
+                            >
+                              <span className="inline-flex items-center gap-2 text-[var(--link)] font-medium">
+                                <FolderArchive className="h-3.5 w-3.5 text-[var(--muted)]" />
+                                <span>Source code (zip)</span>
+                              </span>
+                              <span className="mono text-[11px] text-[var(--muted)]">
+                                {repoFiles.length} dosya
+                              </span>
+                            </button>
                           </div>
-                        )}
+                        </div>
                       </article>
                     ))}
                   </div>
@@ -4159,6 +4289,212 @@ export default function App() {
           Kod Lab
         </button>
       </footer>
+
+      {/* Authentic GitHub Left Slide-Over Navigation Drawer */}
+      {showSideDrawer && (
+        <div
+          className="fixed inset-0 z-50 flex bg-black/60 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="GitHub Navigasyon Menüsü"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowSideDrawer(false);
+          }}
+        >
+          <aside className="flex h-full w-[300px] max-w-[85vw] flex-col border-r border-[var(--border)] bg-[var(--surface)] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--fg)]">
+                <svg viewBox="0 0 24 24" className="h-6 w-6 fill-current" aria-hidden="true">
+                  <path d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.58 7.18 9.97.52.1.72-.23.72-.5 0-.25-.01-1.08-.01-1.96-2.92.63-3.54-1.24-3.54-1.24-.48-1.21-1.17-1.53-1.17-1.53-.95-.65.07-.64.07-.64 1.06.07 1.61 1.09 1.61 1.09.94 1.61 2.46 1.14 3.06.87.1-.68.37-1.14.67-1.4-2.33-.27-4.78-1.17-4.78-5.19 0-1.15.41-2.09 1.08-2.82-.11-.27-.47-1.34.1-2.79 0 0 .88-.28 2.89 1.08a10.04 10.04 0 0 1 5.26 0c2-1.36 2.89-1.08 2.89-1.08.57 1.45.21 2.52.1 2.79.67.73 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.33.72.97.72 1.96 0 1.41-.01 2.55-.01 2.9 0 .28.19.61.73.5A10.5 10.5 0 0 0 22.5 12C22.5 6.2 17.8 1.5 12 1.5Z" />
+                </svg>
+                <span>SamedHub</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSideDrawer(false)}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
+                aria-label="Menüyü kapat"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-4 code-scroll">
+              <nav className="space-y-0.5 text-xs">
+                {[
+                  {
+                    label: 'Home (Overview)',
+                    Icon: BookOpen,
+                    active: section === 'repos' && !selectedRepo && profileTab === 'overview',
+                    onClick: () => {
+                      setSection('repos');
+                      setSelectedRepoId(null);
+                      setProfileTab('overview');
+                      setShowSideDrawer(false);
+                    }
+                  },
+                  {
+                    label: `Repositories (${allRepos.length})`,
+                    Icon: FolderGit2,
+                    active: section === 'repos' && !selectedRepo && profileTab === 'repositories',
+                    onClick: () => {
+                      setSection('repos');
+                      setSelectedRepoId(null);
+                      setProfileTab('repositories');
+                      setHomeFilter('all');
+                      setShowSideDrawer(false);
+                    }
+                  },
+                  {
+                    label: `Gists (${allSnippets.length})`,
+                    Icon: Code2,
+                    active: section === 'snippets',
+                    onClick: () => {
+                      setSection('snippets');
+                      setSelectedRepoId(null);
+                      setShowSideDrawer(false);
+                    }
+                  },
+                  {
+                    label: 'Kod Lab & Araçlar',
+                    Icon: Wrench,
+                    active: section === 'tools',
+                    onClick: () => {
+                      setSection('tools');
+                      setSelectedRepoId(null);
+                      setShowSideDrawer(false);
+                    }
+                  },
+                  {
+                    label: `Stars (${userStarredRepoIds.size})`,
+                    Icon: Star,
+                    active: section === 'repos' && !selectedRepo && profileTab === 'stars',
+                    onClick: () => {
+                      setSection('repos');
+                      setSelectedRepoId(null);
+                      setProfileTab('stars');
+                      setHomeFilter('starred');
+                      setShowSideDrawer(false);
+                    }
+                  }
+                ].map(({ label, Icon, active, onClick }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => {
+                      playTap(520);
+                      onClick();
+                    }}
+                    className="w-full flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left font-medium transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--surface-2)' : 'transparent',
+                      color: active ? 'var(--fg)' : 'var(--muted)'
+                    }}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </nav>
+
+              <div className="border-t border-[var(--border)] pt-3 space-y-2">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-[11px] font-semibold text-[var(--muted)]">
+                    Repositories
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setShowSideDrawer(false);
+                      const activeUser = await ensureSignedIn();
+                      if (activeUser) setShowNewRepo(true);
+                    }}
+                    className="gh-btn-green h-6 px-2 text-[11px]"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>New</span>
+                  </button>
+                </div>
+
+                {allRepos.length > 4 && (
+                  <input
+                    type="search"
+                    value={drawerFilter}
+                    onChange={(e) => setDrawerFilter(e.target.value)}
+                    placeholder="Find a repository..."
+                    className="w-full h-7 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--fg)] placeholder:text-[var(--muted)] outline-none focus:border-[var(--link)]"
+                  />
+                )}
+
+                <div className="space-y-0.5">
+                  {allRepos
+                    .filter((r) =>
+                      !drawerFilter.trim()
+                        ? true
+                        : r.name.toLowerCase().includes(drawerFilter.trim().toLowerCase())
+                    )
+                    .slice(0, 12)
+                    .map((r) => (
+                      <button
+                        key={`drawer-${r.id}`}
+                        type="button"
+                        onClick={() => {
+                          playTap(520);
+                          setSection('repos');
+                          setSelectedRepoId(r.id);
+                          setRepoTab('code');
+                          setSelectedFileId(null);
+                          setShowUploadView(false);
+                          setShowSideDrawer(false);
+                        }}
+                        className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-[var(--fg)] hover:bg-[var(--surface-2)] truncate"
+                      >
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{
+                            backgroundColor:
+                              LANGUAGE_COLORS[r.language] || 'var(--link)'
+                          }}
+                        />
+                        <span className="truncate">
+                          <span className="text-[var(--muted)]">{r.ownerName}/</span>
+                          <span className="font-medium">{r.name}</span>
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="border-t border-[var(--border)] p-3 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  setShowSideDrawer(false);
+                  const activeUser = await ensureSignedIn();
+                  if (activeUser) setShowGitHubImport(true);
+                }}
+                className="gh-btn flex-1 h-8 px-2.5"
+              >
+                <DownloadCloud className="h-3.5 w-3.5 text-[var(--link)]" />
+                <span>Import repo</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setShowSideDrawer(false);
+                  const activeUser = await ensureSignedIn();
+                  if (activeUser) setShowProfileModal(true);
+                }}
+                className="gh-btn h-8 px-2.5"
+                title="Profili düzenle"
+              >
+                <UserRound className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
 
       {/* Command Palette & Modals */}
       <CommandPalette

@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { Flame } from 'lucide-react';
 import { playTap } from '../utils/sound';
 
 interface ContributionGraphProps {
@@ -16,7 +15,7 @@ interface DayCell {
 export function ContributionGraph({ timestamps }: ContributionGraphProps) {
   const [selected, setSelected] = useState<DayCell | null>(null);
 
-  const { weeks, totalCount, activeDays } = useMemo(() => {
+  const { weeks, monthLabels, totalCount } = useMemo(() => {
     const counts = new Map<string, number>();
     for (const iso of timestamps) {
       const d = new Date(iso);
@@ -25,13 +24,13 @@ export function ContributionGraph({ timestamps }: ContributionGraphProps) {
       counts.set(key, (counts.get(key) || 0) + 1);
     }
 
-    const totalDays = 12 * 7;
+    const totalWeeks = 26;
+    const totalDays = totalWeeks * 7;
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
     const days: DayCell[] = [];
     let total = 0;
-    let active = 0;
 
     for (let i = totalDays - 1; i >= 0; i--) {
       const d = new Date(today);
@@ -39,21 +38,42 @@ export function ContributionGraph({ timestamps }: ContributionGraphProps) {
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       const count = counts.get(key) || 0;
       total += count;
-      if (count > 0) active += 1;
       const level: 0 | 1 | 2 | 3 | 4 =
         count === 0 ? 0 : count === 1 ? 1 : count <= 3 ? 2 : count <= 5 ? 3 : 4;
       const label = d.toLocaleDateString('tr-TR', {
         day: 'numeric',
-        month: 'short'
+        month: 'short',
+        year: 'numeric'
       });
       days.push({ key, label, count, level });
     }
 
     const grouped: DayCell[][] = [];
-    for (let w = 0; w < 12; w++) {
-      grouped.push(days.slice(w * 7, w * 7 + 7));
+    const months: { col: number; name: string }[] = [];
+    let lastMonth = -1;
+
+    for (let w = 0; w < totalWeeks; w++) {
+      const slice = days.slice(w * 7, w * 7 + 7);
+      grouped.push(slice);
+      const firstDate = new Date(slice[0].key + 'T00:00:00');
+      const m = firstDate.getMonth();
+      if (m !== lastMonth) {
+        const entry = {
+          col: w,
+          name: firstDate.toLocaleDateString('tr-TR', { month: 'short' })
+        };
+        if (months.length > 0 && w - months[months.length - 1].col < 3) {
+          if (months[months.length - 1].col === 0) {
+            months[months.length - 1] = entry;
+          }
+        } else {
+          months.push(entry);
+        }
+        lastMonth = m;
+      }
     }
-    return { weeks: grouped, totalCount: total, activeDays: active };
+
+    return { weeks: grouped, monthLabels: months, totalCount: total };
   }, [timestamps]);
 
   const heatColor = (level: 0 | 1 | 2 | 3 | 4) => {
@@ -65,75 +85,100 @@ export function ContributionGraph({ timestamps }: ContributionGraphProps) {
   };
 
   return (
-    <section
-      aria-label="Katkı grafiği"
-      className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 space-y-3 animate-spring"
-      style={{ animationDelay: '90ms' }}
-    >
+    <section aria-label="Contributions" className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Flame className="h-4 w-4 text-[var(--accent)]" />
-          <h2 className="text-sm font-semibold text-[var(--fg)]">
-            Son 12 Hafta Katkıları
-          </h2>
-        </div>
-        <div className="flex items-center gap-3 text-xs text-[var(--muted)] mono">
-          <span>
-            <strong className="text-[var(--fg)]">{totalCount}</strong> işlem
-          </span>
-          <span>
-            <strong className="text-[var(--fg)]">{activeDays}</strong> aktif gün
-          </span>
-        </div>
+        <h2 className="m-0 text-base font-normal text-[var(--fg)]">
+          <strong className="font-semibold">{totalCount}</strong> contributions in the last 6 months
+        </h2>
       </div>
 
-      <div className="overflow-x-auto pb-1">
-        <div className="grid grid-cols-12 gap-1.5 min-w-[290px]">
-          {weeks.map((week, wIdx) => (
-            <div key={wIdx} className="grid grid-rows-7 gap-1.5">
-              {week.map((day, dIdx) => (
-                <button
-                  key={day.key}
-                  type="button"
-                  onClick={() => {
-                    playTap(440 + day.level * 70);
-                    setSelected(day);
-                  }}
-                  title={`${day.label}: ${day.count} katkı`}
-                  aria-label={`${day.label}, ${day.count} katkı`}
-                  className="heat-cell aspect-square w-full rounded-[4px] border border-black/10 cursor-pointer"
-                  style={{
-                    backgroundColor: heatColor(day.level),
-                    animationDelay: `${(wIdx * 7 + dIdx) * 8}ms`,
-                    outline:
-                      selected?.key === day.key
-                        ? '2px solid var(--fg)'
-                        : 'none',
-                    outlineOffset: '1px'
-                  }}
-                />
-              ))}
+      <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] p-3.5 sm:p-4 space-y-2.5">
+        <div className="overflow-x-auto pb-1">
+          <div className="inline-block min-w-full">
+            {/* Month Labels */}
+            <div className="flex items-center gap-[3px] pl-[30px] mb-1 text-[10px] text-[var(--muted)]">
+              {weeks.map((_, wIdx) => {
+                const label = monthLabels.find((m) => m.col === wIdx);
+                return (
+                  <div
+                    key={wIdx}
+                    className="w-[11px] shrink-0 overflow-visible whitespace-nowrap"
+                  >
+                    {label ? label.name : ''}
+                  </div>
+                );
+              })}
             </div>
-          ))}
-        </div>
-      </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
-        <span>
-          {selected
-            ? `${selected.label} · ${selected.count} katkı`
-            : 'Detay için karelere dokun'}
-        </span>
-        <div className="flex items-center gap-1">
-          <span>Az</span>
-          {([0, 1, 2, 3, 4] as const).map((lvl) => (
-            <span
-              key={lvl}
-              className="h-2.5 w-2.5 rounded-[3px]"
-              style={{ backgroundColor: heatColor(lvl) }}
-            />
-          ))}
-          <span>Çok</span>
+            {/* Weekday Labels + 26-Week Contribution Grid */}
+            <div className="flex items-start gap-1.5">
+              <div className="grid grid-rows-7 gap-[3px] text-[10px] text-[var(--muted)] w-6 shrink-0 leading-[11px] pt-0.5">
+                <span />
+                <span>Pzt</span>
+                <span />
+                <span>Çar</span>
+                <span />
+                <span>Cum</span>
+                <span />
+              </div>
+
+              <div className="flex gap-[3px]">
+                {weeks.map((week, wIdx) => (
+                  <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
+                    {week.map((day) => (
+                      <button
+                        key={day.key}
+                        type="button"
+                        onClick={() => {
+                          playTap(440 + day.level * 70);
+                          setSelected(day);
+                        }}
+                        title={`${day.count === 0 ? 'No' : day.count} contributions on ${day.label}`}
+                        aria-label={`${day.label}, ${day.count} katkı`}
+                        className="h-[11px] w-[11px] rounded-[2px] border border-white/[0.04] cursor-pointer transition-transform hover:scale-125"
+                        style={{
+                          backgroundColor: heatColor(day.level),
+                          outline:
+                            selected?.key === day.key
+                              ? '1.5px solid var(--fg)'
+                              : 'none',
+                          outlineOffset: '1px'
+                        }}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Authentic GitHub Bottom Legend */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--muted)] pt-1">
+          <span>
+            {selected ? (
+              <>
+                <strong className="text-[var(--fg)]">
+                  {selected.count === 0 ? 'Katkı yok' : `${selected.count} katkı`}
+                </strong>{' '}
+                · {selected.label}
+              </>
+            ) : (
+              'Güne dokunarak katkı detayını gör'
+            )}
+          </span>
+
+          <div className="flex items-center gap-1">
+            <span className="mr-0.5">Less</span>
+            {([0, 1, 2, 3, 4] as const).map((lvl) => (
+              <span
+                key={lvl}
+                className="h-[10px] w-[10px] rounded-[2px] border border-white/[0.05]"
+                style={{ backgroundColor: heatColor(lvl) }}
+              />
+            ))}
+            <span className="ml-0.5">More</span>
+          </div>
         </div>
       </div>
     </section>
